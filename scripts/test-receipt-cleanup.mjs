@@ -37,6 +37,8 @@ const result = spawnSync(process.execPath, [fileURLToPath(new URL('../node_modul
     'src/lib/__tests__/veo-events.test.ts',
     'src/lib/__tests__/veo-calendar-sql.test.ts',
     'src/lib/__tests__/veo-automatic-contact-sync.test.ts',
+    'src/lib/__tests__/veo-inquiry-history.test.ts',
+    'src/app/api/cron/contact-profiles/route.test.ts',
     'src/app/api/cron/workspace-events/route.test.ts',
     'src/lib/__tests__/veo-autotag.test.ts',
     'src/app/api/cron/messaging-auto-tag/route.test.ts',

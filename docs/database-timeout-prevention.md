@@ -62,5 +62,13 @@ swap, disk and stale monitoring pause optional bulk work. A healthy reading is
 not a guarantee against provider outages or future capacity exhaustion. Keep
 backups and review compute/storage capacity as essential data and traffic grow.
 
+Automatic identity imports, historical inquiry recovery and scheduled demographic
+enrichment stop at the existing 350 MB warning threshold. This reserves the next
+50 MB before the 400 MB receipt protection cutoff for live activity. Existing
+progress is retained, and these jobs resume when storage falls below the warning
+threshold. Financial upkeep, live inbound collection and bounded receipt uploads
+retain their existing guards. Index compaction can recover unused space without
+removing records; it does not provide unlimited capacity for future growth.
+
 References: [PostgreSQL idle transaction timeout](https://www.postgresql.org/docs/17/runtime-config-client.html#GUC-IDLE-IN-TRANSACTION-SESSION-TIMEOUT),
 [PostgREST transaction settings](https://docs.postgrest.org/en/v13/references/transactions.html#transaction-scoped-settings).

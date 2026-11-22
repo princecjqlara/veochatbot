@@ -3,7 +3,7 @@ import { NextRequest } from 'next/server';
 const m = vi.hoisted(() => ({ legacy: vi.fn(), demographics: vi.fn(), storage: vi.fn() }));
 vi.mock('@/lib/background-run', () => ({ runBackgroundJob: async (_name: string, operation: () => Promise<any>) => operation() }));
 vi.mock('@/lib/supabase', () => ({ getSupabaseAdmin: () => ({}) }));
-vi.mock('@/lib/veo-storage-health', () => ({ requireStorageForOptionalWork: m.storage }));
+vi.mock('@/lib/veo-storage-health', () => ({ requireStorageForBulkImport: m.storage }));
 vi.mock('@/lib/contact-profile-worker', () => ({ processContactProfiles: m.legacy }));
 vi.mock('@/lib/veo-demographics-worker', () => ({ processVeoDemographics: m.demographics }));
 import { GET } from './route';

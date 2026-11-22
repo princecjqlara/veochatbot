@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 const m=vi.hoisted(()=>({read:vi.fn(),capacity:vi.fn(async()=>{})}));
 vi.mock('../veo-contact-identity-sync',()=>({readContactIdentityBatch:m.read}));
-vi.mock('../veo-storage-health',()=>({requireStorageForOptionalWork:m.capacity}));
+vi.mock('../veo-storage-health',()=>({requireStorageForBulkImport:m.capacity}));
 import {syncAutomaticContactIdentities} from '../veo-automatic-contact-sync';
 afterEach(()=>{vi.resetAllMocks();vi.restoreAllMocks();});
 const page={page_id:'page',owner_id:'owner',fb_page_id:'111',access_token:'private',cursor:'older',lease_owner:'lease'};
