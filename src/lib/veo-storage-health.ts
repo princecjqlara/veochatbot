@@ -1,5 +1,6 @@
 import { assertVeoDatabaseUrl } from './veo-database-scope';
 import { parseDatabaseResourceMetrics } from './database-resource-health';
+import { physicalStorageHeadroom, receiptStorageAvailability } from './veo-receipt-capacity';
 
 export function parseStorageMetrics(source: string) {
     const values = new Map<string, number>();
@@ -32,6 +33,22 @@ export async function requireStorageForOptionalWork(db: any) {
     return result.data;
 }
 
+/** Financial corrections, current quotas and small receipt-source checks must
+ * continue inside the reserved space. Their SQL deadlines, item leases and
+ * shared concurrency lock still apply. Do not require their own upkeep to
+ * have already succeeded: that would prevent recovery from a delayed run.
+ */
+export async function requireCapacityForMaintenance(db: any) {
+    const result = await db.rpc('veo_storage_status'), state = result.data;
+    if (result.error || !receiptStorageAvailability(state).available || physicalStorageHeadroom(state) !== true ||
+        state.resource_metrics_fresh !== true || state.resource_pressure !== false) {
+        throw Object.assign(Error('Financial upkeep is waiting for fresh disk and workload capacity. It will retry automatically.'), {
+            status: 503, code: 'DATABASE_PRESSURE'
+        });
+    }
+    return state;
+}
+
 /** Historical imports can grow faster than normal maintenance can reclaim
  * space. Reserve the warning-to-critical margin for live work and receipts.
  * Upkeep and financial calculations retain their existing pressure checks.
@@ -48,15 +65,16 @@ export async function requireStorageForBulkImport(db: any) {
 
 /** Small, expiring receipt photos are required sales evidence. CPU pressure,
  * stale monitoring and delayed bulk maintenance must not disable staff intake.
- * Retain the existing critical storage limit and fail an unavailable read.
+ * A bulk budget warning must not claim the physical disk is full. Above the
+ * bulk cutoff, require fresh disk measurements with reserved free space.
  */
 export async function requireStorageForReceipt(db: any) {
     const result = await db.rpc('veo_storage_status'), state = result.data;
-    if (result.error || !state || !['healthy', 'warning', 'unknown'].includes(state.status) ||
-        !Number.isSafeInteger(state.database_bytes) || state.database_bytes <= 0 || state.database_bytes >= 400000000) {
-        throw Object.assign(Error(state?.status === 'critical' || state?.database_bytes >= 400000000
-            ? 'Receipt uploads are paused because database storage is nearly full. Ask your supervisor to check Collection health.'
-            : 'Receipt upload availability could not be checked. Try again shortly.'), { status: 503, code: 'STORAGE_ATTENTION' });
+    const capacity = receiptStorageAvailability(state);
+    if (result.error || !capacity.available) {
+        throw Object.assign(Error(capacity.reason === 'disk_full'
+            ? 'Receipt uploads are paused because free disk space is low. Ask your supervisor to check Collection health.'
+            : 'Receipt upload availability needs a successful storage check. Try again shortly or check Collection health.'), { status: 503, code: 'STORAGE_ATTENTION' });
     }
     return state;
 }

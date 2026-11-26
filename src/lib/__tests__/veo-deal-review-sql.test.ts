@@ -37,6 +37,94 @@ const submit=(e:any)=>rpc('veo_submit_deal_review',[member,JSON.stringify(e.data
 const approve=(r:any,actor=owner)=>rpc('veo_review_deal',[actor,r.id,'approve',true,true,true,'Checked all evidence']);
 const discipline=(actor:string,action:string,data:any)=>rpc('veo_discipline_action',[actor,action,JSON.stringify(data)]);
 const resourceSample=(extra:any={})=>({available:true,disk_size_bytes:2000000000,disk_available_bytes:1500000000,resource_metrics_available:true,memory_total_bytes:400000000,memory_available_bytes:150000000,swap_total_bytes:1000000000,swap_free_bytes:800000000,cpu_count:2,load_5m:0.5,load_1m:0.5,resource_sample_epoch:Date.now()/1000,...extra});
+const settingsDay=async(offset=0)=>(await db.query<any>('SELECT (veo_today()+$1::integer)::text d',[offset])).rows[0].d;
+const dailySettings=async(actor=manager,worker=member,day?:string,quota:number|null=4,percent:number|null=45,version=0,request=id(seq++))=>rpc('veo_save_daily_settings',[actor,worker,day||await settingsDay(),quota,percent,'Adjust selected work date',version,request]);
+it('limits daily settings to active supervisors, their branch and employment dates',async()=>{
+ await expect(dailySettings(member)).rejects.toThrow('supervised branch');
+ await expect(dailySettings(manager,other)).rejects.toThrow('supervised branch');
+ await expect(dailySettings(manager,manager)).rejects.toThrow('supervised branch');
+ await expect(dailySettings(leader,member,await settingsDay(-1))).rejects.toThrow('employment date');
+ await expect(dailySettings(leader,member,await settingsDay(32))).rejects.toThrow('employment date');
+ await db.query('UPDATE users SET is_active=false WHERE id=$1',[manager]);
+ await expect(dailySettings()).rejects.toThrow('supervised branch');
+ expect((await db.query('SELECT * FROM veo_daily_settings')).rows).toHaveLength(0);
+});
+it('validates daily values in SQL and protects the new tables and RPCs from direct clients',async()=>{
+ for(const [quota,percent] of [[-1,40],[10001,40],[2,-1],[2,101]])await expect(dailySettings(manager,member,undefined,quota,percent)).rejects.toThrow('Enter a quota');
+ for(const signature of ['veo_daily_settings_context(uuid,uuid,date)','veo_save_daily_settings(uuid,uuid,date,integer,integer,text,integer,uuid)','veo_daily_rate(uuid,date,integer)','veo_daily_target(uuid,date,integer)'])expect((await db.query<any>("SELECT has_function_privilege('authenticated',$1,'EXECUTE') exposed",[signature])).rows[0].exposed).toBe(false);
+ expect((await db.query<any>("SELECT has_table_privilege('authenticated','veo_daily_settings','SELECT') exposed")).rows[0].exposed).toBe(false);
+});
+it('makes daily saves idempotent and rejects stale forms, reused IDs and stale resets',async()=>{
+ const day=await settingsDay(),request=id(seq++),first=await dailySettings(manager,member,day,4,45,0,request);
+ expect(first).toMatchObject({version:1,target:4,rate:45});
+ expect(await dailySettings(manager,member,day,4,45,0,request)).toEqual(first);
+ await expect(dailySettings(manager,member,day,4,46,0,request)).rejects.toThrow('Request already used');
+ await expect(dailySettings(manager,member,day,5,50)).rejects.toThrow('changed');
+ const reset=await dailySettings(manager,member,day,null,null,1);expect(reset.version).toBe(2);expect(reset.settings).toMatchObject({quota:null,percent:null});
+ await expect(dailySettings(manager,member,day,5,50)).rejects.toThrow('changed');
+ expect((await db.query("SELECT * FROM veo_audit WHERE action='daily_quota_settings'")).rows).toHaveLength(2);
+ expect(reset.history).toHaveLength(2);
+});
+it('keeps day overrides through automatic refresh and restores the recorded quota when cleared',async()=>{
+ const day=await settingsDay(),base=await rpc('veo_target',[member,day]);
+ await dailySettings(manager,member,day,8,null);
+ expect(await rpc('veo_target',[member,day])).toBe(8);expect(await rpc('veo_operating_quota',[member,day])).toBe(8);
+ await rpc('veo_target_before_daily_settings',[member,day]);expect(await rpc('veo_target',[member,day])).toBe(8);
+ expect((await rpc('veo_salary_report',[owner,day,day,null,member])).days[0].target).toBe(8);
+ await dailySettings(manager,member,day,null,null,1);expect(await rpc('veo_target',[member,day])).toBe(base);
+ expect(await rpc('veo_daily_rate',[member,await settingsDay(1),35])).toBe(35);
+});
+it('supports future overrides and zero quota without giving automatic qualification for zero work',async()=>{
+ const day=await settingsDay(1);await dailySettings(manager,member,day,0,null);
+ expect(await rpc('veo_target',[member,day])).toBe(1);expect(await rpc('veo_operating_quota',[member,day])).toBe(0);
+ expect(await rpc('veo_salary',[member,day])).toMatchObject({rate:35,target:1,operating_quota:0});
+ const result=await dailySettings(leader,manager,day,3,0);expect(result.rate).toBe(0);
+ expect(await rpc('veo_salary',[manager,day])).toMatchObject({rate:0,manager_immunity:true});
+});
+it('uses daily percentages consistently in salary, receipts, reports and calendar while preserving incentives',async()=>{
+ await db.query("UPDATE contacts SET pipeline_stage='qualified' WHERE id=$1",[client]);
+ const day=await settingsDay(),order=await insightOrder(member,'PHP',203);
+ await insightPayment(order,203,'full');await dailySettings(manager,member,day,1,45);
+ await db.query("INSERT INTO veo_deal_incentives(order_id,percent,reason,actor_id) VALUES($1,5,'Extra service',$2)",[order,manager]);
+ expect(await rpc('veo_salary',[member,day])).toMatchObject({target:1,rate:45,totals:[{commission_minor:101,base_commission_minor:91,incentive_minor:10}]});
+ for(const name of ['veo_finance_days','veo_salary_report'])expect((await rpc(name,[owner,day,day,page,member])).days[0]).toMatchObject({target:1,rate:45,totals:[{commission_minor:101}]});
+ expect(Number((await rpc('veo_receipt_commission',[owner,member,day])).totals[0].commission_minor)).toBe(101);
+ expect(Number((await db.query<any>('SELECT commission_minor FROM veo_calendar_order_values WHERE id=$1',[order])).rows[0].commission_minor)).toBe(101);
+ await dailySettings(manager,member,day,null,0,1);
+ expect(Number((await rpc('veo_salary',[member,day])).totals[0].commission_minor)).toBe(10);
+ expect(Number((await db.query<any>('SELECT commission_minor FROM veo_calendar_order_values WHERE id=$1',[order])).rows[0].commission_minor)).toBe(10);
+});
+it('conserves custom whole-day commission across Page filters and calendar orders',async()=>{
+ const day=await settingsDay(),pageB=id(seq++),contactB=id(seq++);
+ await db.query("UPDATE contacts SET pipeline_stage='qualified' WHERE id=$1",[client]);
+ await db.query("INSERT INTO pages(id,fb_page_id,name,access_token,veo_tenant_id,veo_enabled) VALUES($1,'second-settings-page','Second Page','fixture',$2,true)",[pageB,tenant]);
+ for(const user of [owner,leader,manager,member])await db.query('INSERT INTO user_pages(user_id,page_id) VALUES($1,$2)',[user,pageB]);
+ await db.query("INSERT INTO contacts(id,page_id,psid,name,pipeline_stage) VALUES($1,$2,'second','Second client','qualified')",[contactB,pageB]);
+ const a=await insightOrder(member,'PHP',203),b=await insightOrder(member,'PHP',202,contactB);
+ await db.query('UPDATE veo_orders SET page_id=$1 WHERE id=$2',[pageB,b]);
+ await insightPayment(a,203,'full');await insightPayment(b,202,'full');await dailySettings(manager,member,day,3,45);
+ const total=Number((await rpc('veo_salary',[member,day])).totals[0].commission_minor);expect(total).toBe(182);
+ const one=(await rpc('veo_salary_report',[owner,day,day,page,member])).days[0],two=(await rpc('veo_salary_report',[owner,day,day,pageB,member])).days[0];
+ expect(one.rate).toBe(45);expect(two.rate).toBe(45);expect(Number(one.totals[0].commission_minor)+Number(two.totals[0].commission_minor)).toBe(total);
+ expect(Number((await db.query<any>('SELECT sum(commission_minor) n FROM veo_calendar_order_values WHERE id IN($1,$2)',[a,b])).rows[0].n)).toBe(total);
+});
+it('queues historical salary corrections without rewriting frozen planning or payroll records',async()=>{
+ await db.query("UPDATE contacts SET pipeline_stage='qualified' WHERE id=$1",[client]);
+ await db.query("UPDATE veo_tenants SET launch_at=now()-interval '30 days'");await db.query("UPDATE veo_accounts SET enrolled_at=now()-interval '30 days'");
+ const day=await settingsDay(-1),order=await insightOrder(member,'PHP',10000);
+ await db.query("UPDATE veo_orders SET created_at=now()-interval '2 days' WHERE id=$1",[order]);await insightPayment(order,10000,'full',24*3600);
+ await rpc('veo_target',[member,day]);await rpc('veo_maintenance',[]);
+ const snapshots=(await db.query('SELECT to_jsonb(t) value FROM veo_daily_targets t ORDER BY user_id,work_date')).rows;
+ const payroll=(await db.query('SELECT to_jsonb(t) value FROM veo_salary_days t ORDER BY user_id,work_date,currency')).rows;
+ await dailySettings(manager,member,day,5,50);
+ expect((await db.query('SELECT to_jsonb(t) value FROM veo_daily_targets t ORDER BY user_id,work_date')).rows).toEqual(snapshots);
+ expect((await db.query('SELECT to_jsonb(t) value FROM veo_salary_days t ORDER BY user_id,work_date,currency')).rows).toEqual(payroll);
+ expect((await rpc('veo_salary_report',[owner,day,day,page,member])).days[0]).toMatchObject({target:5,rate:50,totals:[{commission_minor:5000}]});
+ expect((await db.query('SELECT * FROM veo_salary_reconciliation WHERE user_id=$1 AND work_date=$2',[member,day])).rows).toHaveLength(1);
+ await rpc('veo_maintenance',[]);
+ expect(Number((await db.query<any>('SELECT d.commission_minor+coalesce((SELECT sum(amount_minor) FROM veo_salary_adjustments WHERE user_id=d.user_id AND work_date=d.work_date AND currency=d.currency),0) total FROM veo_salary_days d WHERE user_id=$1 AND work_date=$2',[member,day])).rows[0].total)).toBe(5000);
+ expect((await db.query('SELECT to_jsonb(t) value FROM veo_salary_days t ORDER BY user_id,work_date,currency')).rows).toEqual(payroll);
+});
 async function insightOrder(seller=member,currency='PHP',price=50000,contact=client){
  const order=id(seq++);
  await db.query("INSERT INTO veo_orders(id,request_id,tenant_id,team_id,page_id,contact_id,seller_id,description,total_minor,currency,created_by) SELECT $1,$1,$2,t.id,$3,$4,$5,'Insights fixture',$6,$7,$8 FROM veo_teams t WHERE t.manager_id=(SELECT CASE WHEN role='manager' THEN user_id ELSE parent_id END FROM veo_accounts WHERE user_id=$5) LIMIT 1",[order,tenant,page,contact,seller,price,currency,owner]);

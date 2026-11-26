@@ -15,19 +15,28 @@ async function rpcRead(db: any, name: string, args: any, milliseconds: number, p
         return typeof q?.abortSignal === 'function' ? q.abortSignal(signal) : q;
     }, milliseconds, parent);
 }
+async function confirmRecovery(db: any, actor: string, pages: string[], allPages: boolean, parent?: AbortSignal) {
+    await cooldown({ code: '57014' });
+    const probe = await rpcRead(db, 'veo_scope', { p_actor: actor }, 5000, parent);
+    if (probe?.error || !probe?.data?.launch_at || !Array.isArray(probe.data.page_ids)) throw unavailable(probe?.error);
+    const current = new Set(probe.data.page_ids), expected = new Set(pages);
+    // An explicit Page selection is a permitted subset. Only a report that
+    // requested every Page must retain exact full-scope coverage.
+    if ((allPages && current.size !== expected.size) || pages.some(page => !current.has(page))) throw Object.assign(new Error('Calendar Page access changed; refresh the report'), { status: 403 });
+}
 async function combinedRead(db: any, name: string, args: any, pages: string[], milliseconds: number) {
-    try { return await rpcRead(db, name, args, milliseconds); }
+    let reply: any;
+    try { reply = await rpcRead(db, name, args, milliseconds); }
     catch (error) {
         if (!(error instanceof DatabaseReadTimeout)) throw error;
-        // A large combined query must not make an otherwise readable report
-        // permanently unavailable. Confirm live DB/scope health before slicing.
-        await cooldown({ code: '57014' });
-        const probe = await rpcRead(db, 'veo_scope', { p_actor: args.p_actor }, 5000);
-        if (probe?.error || !probe?.data?.launch_at || !Array.isArray(probe.data.page_ids)) throw unavailable(probe?.error);
-        const current = new Set(probe.data.page_ids);
-        if (current.size !== pages.length || pages.some(page => !current.has(page))) throw Object.assign(new Error('Calendar Page access changed; refresh the report'), { status: 403 });
-        return { error: { code: 'REPORT_BATCH_BUDGET' } };
+        reply = { error: { code: '57014' } };
     }
+    if (reply?.error?.code !== '57014') return reply;
+    // SQL timeouts also open the connection guard. Complete its single
+    // recovery probe before scheduling smaller reads. Recheck Page access
+    // before allowing more work after a combined-query timeout.
+    await confirmRecovery(db, args.p_actor, pages, true);
+    return { error: { code: 'REPORT_BATCH_BUDGET' } };
 }
 /** Disjoint Pages, then date bisection on SQL timeout. Failed pieces never
  * become an empty or partially successful all-Page financial report. */
@@ -37,8 +46,13 @@ export async function loadVeoCalendarInputs(db: any, actor: string, pageIds: str
     if (!jobs.length) throw new Error('No assigned Pages are available');
     // Only the caller that requests the entire live authorized scope may use
     // NULL. Explicit subsets keep their Page filters and never broaden scope.
-    if (options.allPages && jobs.length > 1) {
-        const reply = await combinedRead(db, 'veo_calendar_inputs', { p_actor: actor, p_from: from, p_to: to, p_day: day, p_page: null }, jobs.map(j => j.page), 5000);
+    // Large all-Page reads repeatedly hit the SQL deadline. Read those scopes
+    // Page by Page instead of first adding a failed full-scope query.
+    if (options.allPages && jobs.length > 1 && jobs.length <= 4) {
+        // Let the database's eight-second query limit finish before falling
+        // back to many smaller reads. A five-second cancellation discarded
+        // healthy reports during recovery and added more work to the database.
+        const reply = await combinedRead(db, 'veo_calendar_inputs', { p_actor: actor, p_from: from, p_to: to, p_day: day, p_page: null }, jobs.map(j => j.page), 9000);
         if (!reply || (!reply.data && !reply.error)) throw unavailable();
         if (!reply.error) {
             if (!completeInput(reply.data)) throw unavailable();
@@ -60,6 +74,9 @@ export async function loadVeoCalendarInputs(db: any, actor: string, pageIds: str
                 let reply: any;
                 try { reply = await rpcRead(db, 'veo_calendar_inputs', { p_actor: actor, p_from: job.from, p_to: job.to, p_day: selected, p_page: job.page }, Math.min(20000, left), cancel.signal); }
                 catch (e) { if (e instanceof DatabaseReadTimeout) reply = { error: { code: '57014' } }; else throw e; }
+                if (reply?.error?.code === '57014' && (!job.retried || job.from < job.to)) {
+                    await confirmRecovery(db, actor, pageIds, options.allPages === true, cancel.signal);
+                }
                 if (reply?.error?.code === '57014' && !job.retried) {
                     // Let other Pages complete before retrying this exact read.
                     // Temporary shared-database load must not immediately multiply
@@ -70,12 +87,16 @@ export async function loadVeoCalendarInputs(db: any, actor: string, pageIds: str
                     const count = Math.round((Date.parse(job.to) - Date.parse(job.from)) / DAY), middle = shift(job.from, Math.floor(count / 2));
                     jobs.push({ page: job.page, from: job.from, to: middle }, { page: job.page, from: shift(middle, 1), to: job.to }); continue;
                 }
-                if (reply?.error || !completeInput(reply?.data)) throw Object.assign(new Error('A calendar data slice could not be completed'), { status: reply?.error?.code === '42501' ? 403 : 503 });
+                if (reply?.error || !completeInput(reply?.data)) {
+                    console.warn('[VEO_CALENDAR] Slice unavailable', { code: reply?.error?.code || 'INCOMPLETE_RESPONSE' });
+                    throw Object.assign(new Error('A calendar data slice could not be completed'), { status: reply?.error?.code === '42501' ? 403 : 503 });
+                }
                 replies.push({ job, data: reply.data });
             } catch (e) { if (!failure) failure = e; cancel.abort(e); }
         }
     }
-    await Promise.all(Array.from({ length: Math.min(2, jobs.length) }, worker));
+    // Hourly reports favor a small database footprint over parallel bursts.
+    await worker();
     if (failure) throw failure;
     const maps = Object.fromEntries(['leads', 'selected_clients', 'orders', 'created_orders', 'cash', 'spend', 'messages', 'message_coverage', 'page_plans', 'team_plans', 'employees', 'pages'].map(k => [k, new Map<string, any>()]));
     const keys: Record<string, (r: any) => any> = { leads: r => r.id, selected_clients: r => r.id, orders: r => r.order_key, created_orders: r => r.order_key,
@@ -101,7 +122,7 @@ export async function loadVeoCalendarInputs(db: any, actor: string, pageIds: str
 export async function loadVeoCalendarDetails(db: any, actor: string, pageIds: string[], day: string, options: ReadOptions = {}) {
     const pages = [...new Set(pageIds)], replies: any[] = [], deadline = Date.now() + 30000, cancel = new AbortController(); let index = 0, failed = false;
     if (!pages.length) throw new Error('No assigned Pages are available');
-    if (options.allPages && pages.length > 1) {
+    if (options.allPages && pages.length > 1 && pages.length <= 4) {
         const reply = await combinedRead(db, 'veo_calendar_day_details', { p_actor: actor, p_day: day, p_page: null }, pages, 4000);
         if (!reply || (!reply.data && !reply.error)) throw unavailable();
         if (!reply.error) {
@@ -116,12 +137,18 @@ export async function loadVeoCalendarDetails(db: any, actor: string, pageIds: st
             const page = pages[index++];
             try {
                 if (Date.now() >= deadline) throw Object.assign(new Error('Selected day deadline reached'), { status: 503 });
-                const result = await rpcRead(db, 'veo_calendar_day_details', { p_actor: actor, p_day: day, p_page: page }, Math.min(15000, deadline - Date.now()), cancel.signal);
+                const args = { p_actor: actor, p_day: day, p_page: page };
+                let result = await rpcRead(db, 'veo_calendar_day_details', args, Math.min(15000, deadline - Date.now()), cancel.signal);
+                if (result.error?.code === '57014') {
+                    await confirmRecovery(db, actor, pages, options.allPages === true, cancel.signal);
+                    if (Date.now() >= deadline) throw Object.assign(new Error('Selected day deadline reached'), { status: 503 });
+                    result = await rpcRead(db, 'veo_calendar_day_details', args, Math.min(15000, deadline - Date.now()), cancel.signal);
+                }
                 if (result.error || !Array.isArray(result.data?.selected_clients) || !Array.isArray(result.data?.peer_lag_hours)) throw Object.assign(new Error('Selected day details are temporarily unavailable'), { status: result.error?.code === '42501' ? 403 : 503 });
                 replies.push(result.data);
             } catch (error) { failed = true; cancel.abort(error); throw error; }
         }
     }
-    await Promise.all(Array.from({ length: Math.min(2, pages.length) }, worker));
+    await worker();
     return { selected_clients: replies.flatMap(r => r.selected_clients), peer_lag_hours: replies.flatMap(r => r.peer_lag_hours), selected_day: day };
 }

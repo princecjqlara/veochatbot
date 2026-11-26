@@ -23,7 +23,7 @@ export async function GET(request: NextRequest) {
         let read = pending.get(key);
         if (!read) {
             if (pending.size >= 2) return reply({ error: 'Reports are busy. Try again shortly.' }, 503);
-            read = readVeoRpc(getSupabaseAdmin(), 'veo_business_insights', { p_actor: session.user.id, p_from: from, p_to: to, p_page: page }, 12000).finally(() => pending.delete(key));
+            read = readVeoRpc(getSupabaseAdmin(undefined, 'reports'), 'veo_business_insights', { p_actor: session.user.id, p_from: from, p_to: to, p_page: page }, 12000).finally(() => pending.delete(key));
             pending.set(key, read);
         }
         const result = await read;

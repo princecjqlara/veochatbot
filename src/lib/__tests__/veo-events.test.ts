@@ -1,12 +1,51 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createHmac } from 'node:crypto';
 const mocks = vi.hoisted(() => ({ rpc: vi.fn(), from: vi.fn() }));
 vi.mock('@/lib/supabase', () => ({ getSupabaseAdmin: () => mocks }));
-import { processWorkspaceEvents } from '@/lib/veo-events';
+import { processWorkspaceEvents, receiveWorkspaceEvents } from '@/lib/veo-events';
 import { veoEventReplay } from '@/lib/veo-event-context';
 beforeEach(() => { vi.stubEnv('VEO_WORKSPACE_ENABLED','false'); });
 afterEach(() => { vi.resetAllMocks(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 describe('durable launch-period webhook processing', () => {
+    function inbound(payload: unknown, secret = 'test-secret') {
+        const body = JSON.stringify(payload);
+        return new Request('https://app.test/api/facebook/webhook', { method: 'POST', body, headers: {
+            'x-hub-signature-256': 'sha256=' + createHmac('sha256', secret).update(body).digest('hex')
+        } });
+    }
+    it('acknowledges signed app-level notifications without database work or redelivery loops', async () => {
+        vi.stubEnv('FACEBOOK_APP_SECRET', 'test-secret');
+        for (const object of ['ad_account', 'permissions']) {
+            const response = await receiveWorkspaceEvents(inbound({ object, entry: [] }));
+            expect(response.status).toBe(200);expect(await response.json()).toMatchObject({ received: true, ignored: object });
+        }
+        expect(mocks.rpc).not.toHaveBeenCalled();
+        expect((await receiveWorkspaceEvents(inbound({ object: 'permissions' }, 'wrong-secret'))).status).toBe(401);
+        expect((await receiveWorkspaceEvents(inbound({ object: 'page', entry: [null] }))).status).toBe(400);
+    });
+    it('deduplicates a delivery batch and never acknowledges a customer event before persistence', async () => {
+        vi.stubEnv('FACEBOOK_APP_SECRET', 'test-secret');
+        const event = { timestamp: Date.now() - 1000, message: { mid: 'message-1', text: 'hello' } };
+        const payload = { object: 'page', entry: [{ id: 'page-1', messaging: [event, event] }] };
+        mocks.rpc.mockResolvedValueOnce({ data: true });
+        expect((await receiveWorkspaceEvents(inbound(payload))).status).toBe(200);
+        expect(mocks.rpc).toHaveBeenCalledOnce();
+        mocks.rpc.mockResolvedValueOnce({ error: { code: 'SUPABASE_RATE_LIMITED' } });
+        const response = await receiveWorkspaceEvents(inbound(payload));
+        expect(response.status).toBe(503);expect(response.headers.get('retry-after')).toBe('30');
+    });
+    it('ends a stalled webhook batch within eight seconds and asks Meta to retry', async () => {
+        vi.useFakeTimers();
+        try {
+            vi.stubEnv('FACEBOOK_APP_SECRET', 'test-secret');mocks.rpc.mockImplementation(() => new Promise(() => {}));
+            const pending = receiveWorkspaceEvents(inbound({ object: 'page', entry: [{ id: 'page', messaging: [
+                { timestamp: Date.now() - 1000, message: { mid: 'stalled' } }
+            ] }] }));
+            await vi.advanceTimersByTimeAsync(8000);
+            expect((await pending).status).toBe(503);
+        } finally { vi.useRealTimers(); }
+    });
     it('does not claim or replay events when another serverless drain owns the shared lease', async () => {
         vi.stubEnv('VEO_WORKSPACE_ENABLED','true');mocks.rpc.mockResolvedValue({data:false});
         const handler=vi.fn();expect(await processWorkspaceEvents(handler,'https://veo.test')).toBe(0);

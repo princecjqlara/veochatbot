@@ -5,11 +5,12 @@ import { getSupabaseAdmin } from '@/lib/supabase';
 import { calendarRange } from '@/lib/ad-calendar';
 import { buildVeoCalendar } from '@/lib/veo-calendar-analytics';
 import { loadVeoCalendarInputs, loadVeoCalendarDetails } from '@/lib/veo-calendar-loader';
-import { createCalendarCache } from '@/lib/veo-calendar-cache';
+import { CALENDAR_REFRESH_MS, createCalendarCache } from '@/lib/veo-calendar-cache';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
-const monthCache = createCalendarCache<{ input: any; finance: any }>(30000);
-const detailCache = createCalendarCache<any>(15000, 24);
+const monthCache = createCalendarCache<{ input: any; finance: any }>(CALENDAR_REFRESH_MS, 12, Date.now,
+    { maxEntryBytes: 8_000_000, maxBytes: 24_000_000 });
+const detailCache = createCalendarCache<any>(CALENDAR_REFRESH_MS, 24);
 export async function GET(request: NextRequest) {
     try {
         const session = await getSessionFromRequest(request);
@@ -24,7 +25,7 @@ export async function GET(request: NextRequest) {
         const day = q.get('day') || (range.today.startsWith(month) ? range.today : range.days[0]);
         if (!range.days.includes(day)) throw Object.assign(new Error('Choose a date in the selected month'), { status: 400 });
         if (page && (!uuid(page) || !scope.page_ids.includes(page))) return NextResponse.json({ error: 'Page access denied' }, { status: 403 });
-        const db = getSupabaseAdmin();
+        const db = getSupabaseAdmin(undefined, 'calendar');
         const scopeKey = JSON.stringify([scope.tenant_id, scope.user_id, scope.role, scope.launch_at,
             [...scope.page_ids].sort(), [...(scope.worker_ids || [])].sort(), month, page, range.today]);
         const refresh = q.get('refresh') === '1';
@@ -32,8 +33,11 @@ export async function GET(request: NextRequest) {
         const monthly = await monthCache(scopeKey, async () => {
         const from = range.days[0] > launchDay ? range.days[0] : launchDay;
         const to = range.days.at(-1)! < range.today ? range.days.at(-1)! : range.today;
-        const [input, finance] = await Promise.all([loadVeoCalendarInputs(db, scope.user_id, page ? [page] : scope.page_ids, range.days[0], range.days.at(-1)!, null, { allPages: !page }),
-            from > to ? Promise.resolve({ data: { days: [] }, error: null }) : db.rpc('veo_salary_report', { p_actor: scope.user_id, p_from: from, p_to: to, p_page: page })]);
+        // A recovering connection guard admits one probe. Finish it before
+        // starting salary work so this request cannot block its own recovery.
+        const input = await loadVeoCalendarInputs(db, scope.user_id, page ? [page] : scope.page_ids, range.days[0], range.days.at(-1)!, null, { allPages: !page });
+        const finance = from > to ? { data: { days: [] }, error: null }
+            : await db.rpc('veo_salary_report', { p_actor: scope.user_id, p_from: from, p_to: to, p_page: page });
         if (finance.error) throw Object.assign(new Error('Calendar salary could not be completed. Retry shortly.'), { status: finance.error.code === '42501' ? 403 : 503 });
         return { input, finance: { salary_days: finance.data?.days || [] } };
         }, refresh);

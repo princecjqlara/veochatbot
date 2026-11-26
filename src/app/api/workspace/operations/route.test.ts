@@ -64,6 +64,6 @@ describe('role-protected performance and actual-salary calendar', () => {
     it('explains missing provisional salary snapshots without inventing totals',async()=>{
         m.rpc.mockResolvedValue({error:{code:'55000',message:'internal details'}});
         const response=await GET(new NextRequest('https://veo.test/api/workspace/operations?view=salary'));
-        expect(response.status).toBe(503);expect(await response.json()).toEqual({error:"Today's salary quota snapshots are still being prepared. Retry shortly or choose completed dates."});
+        expect(response.status).toBe(503);expect(response.headers.get('Retry-After')).toBe('30');expect(await response.json()).toEqual({error:"Today's salary quota snapshots are still being prepared. Retry shortly or choose completed dates."});
     });
 });

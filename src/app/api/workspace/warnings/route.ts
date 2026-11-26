@@ -15,7 +15,7 @@ export async function GET(request: NextRequest) {
         if (!scope?.launch_at) return NextResponse.json({ error: 'Workspace access inactive' }, { status: 403 });
         const worker = request.nextUrl.searchParams.get('worker_id') || null;
         if (worker && !uuid(worker)) return NextResponse.json({ error: 'Choose a staff account' }, { status: 400 });
-        const result = await readVeoRpc(getSupabaseAdmin(), 'veo_workflow_warnings', { p_actor: scope.user_id, p_worker: worker });
+        const result = await readVeoRpc(getSupabaseAdmin(undefined, 'reports'), 'veo_workflow_warnings', { p_actor: scope.user_id, p_worker: worker });
         if (result.error) throw Object.assign(Error('Staff warnings are temporarily unavailable'), { status: result.error.code === '42501' ? 403 : 503 });
         return NextResponse.json(result.data, { headers: { 'Cache-Control': 'no-store' } });
     } catch (e: any) { return NextResponse.json({ error: e.message || 'Staff warnings unavailable' }, { status: e.status || 503, headers: { 'Cache-Control': 'no-store' } }); }

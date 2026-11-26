@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 const m = vi.hoisted(() => ({ rpc: vi.fn(), guard: vi.fn() }));
 vi.mock('@/lib/supabase', () => ({ getSupabaseAdmin: () => m }));
-vi.mock('@/lib/veo-storage-health', () => ({ requireStorageForOptionalWork: m.guard }));
+vi.mock('@/lib/veo-storage-health', () => ({ requireCapacityForMaintenance: m.guard }));
 import { GET } from './route';
 const request = () => new NextRequest('https://veo.test/api/cron/quotas', { headers: { Authorization: 'Bearer cron' } });
 beforeEach(() => { vi.stubEnv('CRON_SECRET', 'cron');vi.stubEnv('VEO_WORKSPACE_ENABLED', 'true');m.guard.mockReset().mockResolvedValue({});m.rpc.mockReset().mockImplementation(async name=>({data:name==='veo_claim_quota_refresh'?[]:true})); });

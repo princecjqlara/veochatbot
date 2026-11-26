@@ -1,6 +1,7 @@
 import { recordedDemographics, demographicSubgroups } from './veo-demographics';
 import { calendarRange } from './ad-calendar';
 import { calendarEarnings, createdOrderTotals } from './veo-calendar-earnings';
+import { closedDealProjection, estimateClosedDeals, DEFAULT_PROJECTED_COMMISSION } from './veo-calendar-projection';
 
 const DAY = 86400000;
 const dayOf = (date: string) => new Date(Date.parse(date) + 8 * 3600000).toISOString().slice(0, 10);
@@ -132,7 +133,8 @@ export function buildVeoCalendar(input: any, finance: any, month: string, select
             conversion_time_unknown: converted.filter((c: any) => !c.converted_at).length, conversion_rate: ratio(converted.length, clients.length), paid_customers: payers.size, paid_rate: ratio(payers.size, clients.length),
             qualified: clients.filter((c: any) => c.stage === 'qualified').length, not_qualified: clients.filter((c: any) => c.stage === 'not_qualified').length,
             current_converted: clients.filter((c: any) => c.stage === 'converted').length, order_created: clients.filter((c: any) => c.stage === 'order_created').length,
-            pending: clients.filter((c: any) => !['qualified', 'not_qualified', 'converted', 'order_created'].includes(c.stage)).length, finance: money, clients, orders: co };
+            pending: clients.filter((c: any) => !['qualified', 'not_qualified', 'converted', 'order_created'].includes(c.stage)).length, finance: money,
+            closed_deal_projection: closedDealProjection(co, money), clients, orders: co };
     };
     const days = range.days.map(day => {
         const dailyOrders = doneByDay.get(day) || [], closedOrders = closedByDay.get(day) || [], closed = closedOrders.length, done = dailyOrders.length;
@@ -145,12 +147,15 @@ export function buildVeoCalendar(input: any, finance: any, month: string, select
         const fullCoverage = input.pages.length > 0 && input.pages.every((p: any) => input.message_coverage.some((c: any) => c.page_id === p.id && Date.parse(c.capture_from) <= start));
         const summary = cohort(day);
         const archivedClosed = closedOrders.filter((o: any) => o.financial_source === 'retained').length, archivedDone = dailyOrders.filter((o: any) => o.financial_source === 'retained').length;
-        const salaryRates = (finance.salary_days || []).filter((d: any) => d.work_date === day && d.done > 0 && [35, 40].includes(d.rate));
+        const salaryRates = (finance.salary_days || []).filter((d: any) => d.work_date === day && d.done > 0 && Number.isInteger(d.rate) && d.rate >= 0 && d.rate <= 100);
+        const dailyFinance = financials(dailyOrders, cashByDay.get(day) || [], spendByDay.get(day) || [], input.pages.length, day < launchDay, currencies);
         return { work_date: day, future: day > range.today, before_launch: day < launchDay, provisional: day === range.today, closed, done, archived_closed: archivedClosed, archived_done: archivedDone,
             inquiries: summary.inquiries, inquiry_conversion: inquiryDayConversions(summary.clients, summary.orders, day, now), cohort_converted: summary.converted, converted_later: summary.converted_later, cohort_finance: summary.finance, cohort_closed: summary.closed, cohort_done: summary.done, cohort_orders_created: summary.created_orders,
-            salary_rates: [...new Set<number>(salaryRates.map((d: any) => d.rate))].sort().map(rate => ({ rate, workers: salaryRates.filter((d: any) => d.rate === rate).length,
+            cohort_closed_deal_projection: summary.closed_deal_projection,
+            closed_deal_projection: closedDealProjection(closedOrders, dailyFinance),
+            salary_rates: [...new Set<number>(salaryRates.map((d: any) => d.rate))].sort((a, b) => a - b).map(rate => ({ rate, workers: salaryRates.filter((d: any) => d.rate === rate).length,
                 totals: salaryRates.filter((d: any) => d.rate === rate).flatMap((d: any) => d.totals.map((t: any) => ({ user_id: d.user_id, ...t }))) })),
-            finance: financials(dailyOrders, cashByDay.get(day) || [], spendByDay.get(day) || [], input.pages.length, day < launchDay, currencies),
+            finance: dailyFinance,
             created_orders: createdOrderTotals(createdByDay.get(day) || []), orders_created_count: (createdByDay.get(day) || []).length,
             quota: { closed: quotaProgress(closed - archivedClosed, target), done: quotaProgress(done - archivedDone, target) }, staffing: { available: active, unknown, roster: plans.length && !pageId ? sum(plans, 'workers') : null, capacity: plans.length ? sum(plans, pageId ? 'full_capacity' : 'capacity') : null },
             response: { inbound: rate ? Number(rate.inbound) : fullCoverage ? 0 : null, answered: rate ? Number(rate.answered) : fullCoverage ? 0 : null, rate: rate ? ratio(Number(rate.answered), Number(rate.inbound)) : null, coverage_complete: fullCoverage } };
@@ -194,8 +199,16 @@ export function buildVeoCalendar(input: any, finance: any, month: string, select
 }
 
 /** Financial heat never combines currencies or replaces missing costs with zero. */
-export function veoCalendarShade(day: any, metric: string, currency: string): number | null {
+export function veoCalendarShade(day: any, metric: string, currency: string, commission = DEFAULT_PROJECTED_COMMISSION): number | null {
     if (day.future) return null;
+    if (metric === 'projected_net' || metric === 'cohort_projected_net') {
+        const row = (metric === 'cohort_projected_net' ? day.cohort_closed_deal_projection : day.closed_deal_projection)?.find((f: any) => f.currency === currency);
+        if (!row) return null;
+        const estimate = estimateClosedDeals(row, commission);
+        if (estimate.projected_net_minor == null) return null;
+        if (row.ad_spend_minor === 0 && (row.spend_usable || row.spend_complete)) return 0;
+        return estimate.projected_net_minor;
+    }
     if (['net', 'cohort_net'].includes(metric)) {
         const row = (metric === 'cohort_net' ? day.cohort_finance : day.finance)?.find((f: any) => f.currency === currency);
         if (row?.ad_spend_minor === 0 && (row?.spend_usable || row?.spend_complete)) return 0;
@@ -209,7 +222,7 @@ export function veoCalendarShade(day: any, metric: string, currency: string): nu
 
 /** Keep tile amounts and shading on the same attribution basis. */
 export function veoCalendarTile(day: any, metric: string) {
-    const inquiry = metric !== 'net' && !metric.startsWith('daily_');
+    const inquiry = !['net', 'projected_net'].includes(metric) && !metric.startsWith('daily_');
     return { inquiry, closed: inquiry ? day.cohort_closed ?? 0 : day.closed,
         done: inquiry ? day.cohort_done ?? 0 : day.done,
         orders: inquiry ? day.cohort_orders_created ?? 0 : day.created_orders?.count ?? 0,

@@ -12,11 +12,17 @@ export async function GET(request: Request) {
         const policies = await db.from('veo_intake_auto_policy').select('tenant_id').eq('enabled', true).limit(10);
         if (policies.error) throw Error('Editor dispatch configuration unavailable');
         let failed = 0, announced = 0, offered = 0;
+        const retryCodes: Record<string, number> = {};
         for (const policy of policies.data || []) {
             const result = await db.rpc('veo_automatic_intake_tick', { p_tenant: policy.tenant_id });
-            if (result.error) failed++;
+            if (result.error) {
+                failed++;
+                const code = String(result.error.code || 'UNKNOWN').replace(/[^A-Z0-9_]/g, '').slice(0, 48) || 'UNKNOWN';
+                retryCodes[code] = (retryCodes[code] || 0) + 1;
+            }
             else { announced += Number(result.data?.new_announcements || 0);offered += Number(result.data?.offered || 0); }
         }
-        return NextResponse.json({ ok: failed === 0, tenants: policies.data?.length || 0, announced, offered, failed }, { status: failed ? 503 : 200, headers: { 'Cache-Control': 'no-store' } });
+        if (failed) console.warn('[EDITOR_DISPATCH] Database tick will retry', { codes: retryCodes });
+        return NextResponse.json({ ok: failed === 0, tenants: policies.data?.length || 0, announced, offered, failed, retry_codes: retryCodes }, { status: failed ? 503 : 200, headers: { 'Cache-Control': 'no-store', ...(failed ? { 'Retry-After': '60' } : {}) } });
     } catch { return NextResponse.json({ ok: false, error: 'Editor dispatch will retry' }, { status: 503 }); }
 }

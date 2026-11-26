@@ -6,18 +6,18 @@
   "crons": [
     { "path": "/api/cron/receipt-photos", "schedule": "* * * * *" },
     { "path": "/api/cron/editor-dispatch", "schedule": "* * * * *" },
-    { "path": "/api/cron/inquiry-history", "schedule": "1-59/2 * * * *" },
+    { "path": "/api/cron/inquiry-history", "schedule": "3-59/10 * * * *" },
     { "path": "/api/cron/quotas", "schedule": "1-59/5 * * * *" },
     { "path": "/api/cron/incentives", "schedule": "* * * * *" },
     { "path": "/api/cron/database-health", "schedule": "* * * * *" },
-    { "path": "/api/cron/meta-ads-sync", "schedule": "2-59/5 * * * *" },
+    { "path": "/api/cron/meta-ads-sync", "schedule": "2-59/15 * * * *" },
     { "path": "/api/cron/workspace", "schedule": "* * * * *" },
     { "path": "/api/cron/workspace-events", "schedule": "* * * * *" },
-    { "path": "/api/cron/contact-identities", "schedule": "4-59/5 * * * *" },
-    { "path": "/api/cron/contact-profiles", "schedule": "0-58/2 * * * *" },
+    { "path": "/api/cron/contact-identities", "schedule": "9-59/15 * * * *" },
+    { "path": "/api/cron/contact-profiles", "schedule": "4-59/10 * * * *" },
     {
       "path": "/api/cron/messaging-auto-tag",
-      "schedule": "* * * * *"
+      "schedule": "2-59/5 * * * *"
     },
     {
       "path": "/api/cron/chatbot",

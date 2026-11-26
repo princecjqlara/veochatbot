@@ -25,6 +25,6 @@ it('loads only capacity and the current worker salary for the capacity screen', 
 it('uses the PostgreSQL salary signature and keeps salary or directory outages visible', async () => {
     m.rpc.mockImplementation(async (name: string, args: any) => name === 'veo_salary' && args.p_user !== 'worker' ? { error: { code: 'PGRST202' } } : { data: { teams: [] } });
     expect((await GET(request('capacity'))).status).toBe(200);
-    m.rpc.mockResolvedValue({ error: { code: 'PGRST202' } });expect((await GET(request('capacity'))).status).toBe(503);
+    m.rpc.mockResolvedValue({ error: { code: 'PGRST202' } });const unavailable = await GET(request('capacity'));expect(unavailable.status).toBe(503);expect(unavailable.headers.get('Retry-After')).toBe('30');
     m.rpc.mockResolvedValue({ data: {} });m.directory.mockRejectedValue(Error('Unavailable'));expect((await GET(request('capacity'))).status).toBe(503);
 });

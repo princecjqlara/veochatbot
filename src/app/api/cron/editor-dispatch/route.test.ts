@@ -12,5 +12,5 @@ it('requires scheduler authentication and workspace enablement',async()=>{
 it('runs editor dispatch independently and reports failures rather than false success',async()=>{
  expect(await(await GET(req())).json()).toMatchObject({ok:true,announced:1,offered:1,failed:0});
  expect(m.rpc).toHaveBeenCalledWith('veo_automatic_intake_tick',{p_tenant:'tenant'});
- m.rpc.mockResolvedValue({error:{code:'57014'}});expect((await GET(req())).status).toBe(503);
+ m.rpc.mockResolvedValue({error:{code:'57014'}});const unavailable=await GET(req());expect(unavailable.status).toBe(503);expect(unavailable.headers.get('Retry-After')).toBe('60');expect(await unavailable.json()).toMatchObject({retry_codes:{'57014':1}});
 });

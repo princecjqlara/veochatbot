@@ -33,6 +33,56 @@ it('keeps basic workspace reads available after a heavy query opens its own circ
     expect((await interactive.rpc('veo_account_directory')).data).toEqual({accounts:[]});
     expect(fetcher).toHaveBeenCalledTimes(2);
 });
+it('keeps calendar recovery independent of a failing background worker', async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ code: '57014' }, { status: 503 }))
+        .mockResolvedValueOnce(Response.json({ pages: [] }));
+    vi.stubGlobal('fetch', fetcher);
+    expect((await getSupabaseAdmin().rpc('veo_maintenance')).error).not.toBeNull();
+    expect((await getSupabaseAdmin().rpc('veo_maintenance')).error?.code).toBe('SUPABASE_CIRCUIT_OPEN');
+    const calendar = getSupabaseAdmin(undefined, 'calendar');
+    expect(calendar).toBe(getSupabaseAdmin(undefined, 'calendar'));
+    expect((await calendar.rpc('veo_calendar_inputs')).data).toEqual({ pages: [] });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+});
+it.each([
+    { purpose: 'calendar' as const, first: 'veo_calendar_inputs', second: 'veo_salary_report', queued: 'veo_scope' },
+    { purpose: 'reports' as const, first: 'veo_operations', second: 'veo_salary_report', queued: 'veo_business_insights' }
+])('limits concurrent $purpose reads and queues only its declared read RPCs', async ({ purpose, first, second, queued: queuedRpc }) => {
+    const pending: Array<(response: Response) => void> = [];
+    const fetcher = vi.fn(() => pending.length < 2 ? new Promise<Response>(resolve => pending.push(resolve)) : Promise.resolve(Response.json({ ok: true })));
+    vi.stubGlobal('fetch', fetcher);
+    const calendar = getSupabaseAdmin(undefined, purpose);
+    const active = [Promise.resolve(calendar.rpc(first)), Promise.resolve(calendar.rpc(second))];
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const queued = Promise.resolve(calendar.rpc(queuedRpc));
+    const rejected = await calendar.rpc('veo_apply_telegram_observations');
+    expect(rejected.error?.code).toBe('SUPABASE_CAPACITY_BUSY');
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    pending.forEach(resolve => resolve(Response.json({ ok: true })));
+    expect((await queued).data).toEqual({ ok: true });
+    await Promise.all(active);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+});
+it('keeps salary reads available when background slots are occupied', async () => {
+    const pending: Array<(response: Response) => void> = [];
+    const fetcher = vi.fn((input: RequestInfo | URL) => String(input).endsWith('/veo_maintenance')
+        ? new Promise<Response>(resolve => pending.push(resolve)) : Promise.resolve(Response.json({ days: [] })));
+    vi.stubGlobal('fetch', fetcher);
+    const active = Array.from({ length: 4 }, () => Promise.resolve(getSupabaseAdmin().rpc('veo_maintenance')));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect((await getSupabaseAdmin().rpc('veo_salary_report')).error?.code).toBe('SUPABASE_CAPACITY_BUSY');
+    expect((await getSupabaseAdmin(undefined, 'reports').rpc('veo_salary_report')).data).toEqual({ days: [] });
+    expect(fetcher).toHaveBeenCalledTimes(5);
+    pending.forEach(resolve => resolve(Response.json(true))); await Promise.all(active);
+});
+it('retains outage protection on the report client without blocking ordinary healthy work', async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ code: 'PGRST002' }, { status: 503 })).mockResolvedValueOnce(Response.json(true));
+    vi.stubGlobal('fetch', fetcher);
+    const reports = getSupabaseAdmin(undefined, 'reports');
+    expect((await reports.rpc('veo_salary_report')).error).not.toBeNull();
+    expect((await reports.rpc('veo_salary_report')).error?.code).toBe('SUPABASE_CIRCUIT_OPEN');
+    expect((await getSupabaseAdmin().rpc('veo_maintenance')).data).toBe(true); expect(fetcher).toHaveBeenCalledTimes(2);
+});
 it('gates an actual interactive database outage without blocking an independent healthy worker',async()=>{
     const fetcher=vi.fn().mockResolvedValueOnce(Response.json({code:'PGRST002',message:'Database unavailable'},{status:503}))
         .mockResolvedValueOnce(Response.json({ok:true}));
@@ -44,6 +94,16 @@ it('gates an actual interactive database outage without blocking an independent 
     expect(fetcher).toHaveBeenCalledTimes(2);
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.useRealTimers(); });
+it('reserves a separate live webhook path when optional background work is unavailable', async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ code: 'PGRST002' }, { status: 503 })).mockResolvedValue(Response.json(true));
+    vi.stubGlobal('fetch', fetcher);
+    expect((await getSupabaseAdmin().rpc('veo_maintenance')).error).not.toBeNull();
+    expect((await getSupabaseAdmin().rpc('veo_maintenance')).error?.code).toBe('SUPABASE_CIRCUIT_OPEN');
+    const ingest = getSupabaseAdmin(undefined, 'ingest');
+    expect(ingest).toBe(getSupabaseAdmin(undefined, 'ingest'));
+    expect((await ingest.rpc('veo_ingest_event', {})).data).toBe(true);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+});
 
 it('cancels all work on the request client without affecting other requests or replaying writes', async () => {
     const fetch = vi.fn(async () => new Response('[]', { headers: { 'content-type': 'application/json' } }));

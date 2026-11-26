@@ -13,6 +13,7 @@ import { GET } from './route';
 
 const request = (token?: string) => new NextRequest('https://app.test/api/cron/chatbot', { headers: token ? { Authorization: 'Bearer ' + token } : {} });
 beforeEach(() => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-11-24T00:00:00Z'));
     vi.stubEnv('CRON_SECRET', 'scheduled-bot-secret');
     vi.stubEnv('VEO_WORKSPACE_ENABLED', 'false');vi.stubEnv('VEO_CHATBOT_ENABLED', 'false');
     vi.clearAllMocks();
@@ -41,6 +42,15 @@ describe('scheduled live chatbot worker', () => {
         const response = await GET(request('scheduled-bot-secret'));
         expect(response.status).toBe(200);expect((await response.json()).success).toBe(true);
         for (const worker of [mocks.recover, mocks.tag, mocks.review, mocks.followUp]) expect(worker).toHaveBeenCalledOnce();
+    });
+    it('keeps minute follow-ups while spacing missed-webhook inbox scans five minutes apart', async () => {
+        vi.stubEnv('VEO_WORKSPACE_ENABLED', 'true');vi.stubEnv('VEO_CHATBOT_ENABLED', 'true');
+        vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-11-24T00:01:00Z'));
+        const response = await GET(request('scheduled-bot-secret'));
+        expect(response.status).toBe(200);
+        expect((await response.json()).inboundRecovery).toMatchObject({ skipped: true, reason: 'recovery_scan_not_due' });
+        expect(mocks.recover).not.toHaveBeenCalled();
+        for (const worker of [mocks.tag, mocks.review, mocks.followUp]) expect(worker).toHaveBeenCalledOnce();
     });
     it('skips every legacy chatbot worker in workspace mode, even during a database outage', async () => {
         vi.stubEnv('VEO_WORKSPACE_ENABLED', 'true');

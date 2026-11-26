@@ -10,7 +10,10 @@ export async function GET(request: NextRequest) {
     if (process.env.VEO_WORKSPACE_ENABLED !== 'true') return NextResponse.json({ skipped: true });
     try {
         const result = await runBackgroundJob('workspace-events', async () => {
-            const recovered = await getSupabaseAdmin().rpc('veo_recover_queued_contact_identities', { p_limit: 1000 });
+            // Normal ingestion already captures identities atomically. Bound
+            // the historical safety repair and keep it off most live ticks.
+            const recovered = Math.floor(Date.now() / 60000) % 5 === 1
+                ? await getSupabaseAdmin().rpc('veo_recover_queued_contact_identities', { p_limit: 100 }) : { data: 0, error: null };
             if (recovered.error) throw Error('Pending client recovery unavailable');
             const processed = await processWorkspaceEvents(webhook, request.nextUrl.origin, 140000, { maxEvents: 1000 });
             return { ok: true, contacts_recovered: Number(recovered.data || 0), processed };

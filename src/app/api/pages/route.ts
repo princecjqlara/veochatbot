@@ -6,6 +6,8 @@ import { facebookWebhookConnectionStatus } from '@/lib/facebook-page-connection'
 import { workspaceEnabled, workspaceScope } from '@/lib/veo-workspace';
 import { pageConnectionCache } from '@/lib/page-connection-cache';
 import { fetchAllSupabaseRows } from '@/lib/supabase-pagination';
+import { isSupabaseUnavailable } from '@/lib/supabase-errors';
+import { PendingReads } from '@/lib/pending-reads';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,6 +22,14 @@ type PageRecord = {
 };
 
 type PageTokenStatus = 'valid' | 'invalid' | 'unknown';
+const pendingPageReads = new PendingReads();
+
+function readConnectedPages(userId: string) {
+    return pendingPageReads.read(userId, () => requestDeadline(signal => fetchAllSupabaseRows<any>(getSupabaseAdmin(undefined, 'interactive')
+        .from('user_pages')
+        .select('page_id,pages(id,fb_page_id,name,business_id,created_at,updated_at,access_token)')
+        .eq('user_id', userId).order('page_id').abortSignal(signal)), 10000));
+}
 
 function withoutAccessToken(page: PageRecord) {
     const { access_token: _accessToken, ...safePage } = page;
@@ -102,28 +112,7 @@ export async function GET(request: NextRequest) {
             );
         }
 
-        console.log('🔵 Session found:', { 
-            email: session.user?.email, 
-            userId 
-        });
-
-        const supabase = getSupabaseAdmin(undefined, 'interactive');
-
-        const userPages = await requestDeadline(signal => fetchAllSupabaseRows<any>(supabase
-            .from('user_pages')
-            .select(`
-        page_id,
-        pages (
-          id,
-          fb_page_id,
-          name,
-          business_id,
-          created_at,
-          updated_at,
-          access_token
-        )
-      `)
-            .eq('user_id', userId).order('page_id').abortSignal(signal)), 10000);
+        const userPages = await readConnectedPages(userId);
 
         const scope = workspaceEnabled() ? await workspaceScope(userId, request) : null;
         const pageRecords = (userPages
@@ -176,7 +165,8 @@ export async function GET(request: NextRequest) {
 
         return NextResponse.json({ pages, reconnectRequiredPages }, { headers: { 'Cache-Control': 'no-store' } });
     } catch (error) {
-        if (error instanceof DatabaseReadTimeout) return NextResponse.json({ error: 'Connected Pages are temporarily unavailable. Please retry.', code: error.code, retryable: true }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+        if (error instanceof DatabaseReadTimeout || isSupabaseUnavailable(error) || (error as { status?: number }).status === 503) return NextResponse.json({ error: 'Connected Pages are temporarily unavailable. Please retry shortly.', code: 'DATABASE_UNAVAILABLE', retryable: true }, { status: 503, headers: { 'Cache-Control': 'no-store', 'Retry-After': '30' } });
+        if ((error as { code?: string }).code === 'ACCOUNT_SUSPENDED') return NextResponse.json({ error: 'Your account is suspended. Contact your supervisor.', code: 'ACCOUNT_SUSPENDED' }, { status: 403 });
         console.error('Error fetching pages:', error);
         return NextResponse.json(
             { error: 'Failed to fetch pages', message: (error as Error).message },

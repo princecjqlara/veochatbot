@@ -6,7 +6,7 @@ vi.mock('@/lib/veo-workspace', () => ({ workspaceScope: m.scope, philippineDate:
 vi.mock('@/lib/supabase', () => ({ getSupabaseAdmin: () => m }));
 vi.mock('@/lib/veo-calendar-analytics', () => ({ buildVeoCalendar: m.build }));
 vi.mock('@/lib/veo-calendar-loader', () => ({ loadVeoCalendarInputs: m.load, loadVeoCalendarDetails: m.details }));
-vi.mock('@/lib/veo-calendar-cache', () => ({ createCalendarCache: () => async (key: string, load: Function) => { m.keys.push(key); return load(); } }));
+vi.mock('@/lib/veo-calendar-cache', () => ({ CALENDAR_REFRESH_MS: 3600000, createCalendarCache: () => async (key: string, load: Function) => { m.keys.push(key); return load(); } }));
 import { GET } from './route';
 const page = '00000000-0000-4000-8000-000000000001';
 beforeEach(() => { m.keys.length = 0; m.session.mockResolvedValue({ user: { id: 'owner' } }); m.scope.mockResolvedValue({ user_id: 'owner', role: 'owner', launch_at: '2026-11-05', page_ids: [page] }); m.rpc.mockResolvedValue({ data: { records: true } }); m.load.mockResolvedValue({ records: true, as_of: '2026-11-06T00:00:00Z' }); m.details.mockResolvedValue({ selected_clients: [], peer_lag_hours: [] }); m.build.mockReturnValue({ days: [], selected: { cohort: {} } }); });

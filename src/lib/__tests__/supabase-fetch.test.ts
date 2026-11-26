@@ -68,7 +68,7 @@ describe('bounded Supabase transport', () => {
             .mockResolvedValueOnce(new Response(new ReadableStream({ cancel }), { status: 522 }))
             .mockResolvedValueOnce(new Response('[]'));
         vi.stubGlobal('fetch', fetch);
-        const pending = supabaseFetch(url);
+        const pending = supabaseFetch(url, undefined, 2);
         await vi.advanceTimersByTimeAsync(250);
         expect(await (await pending).json()).toEqual([]);
         expect(fetch).toHaveBeenCalledTimes(2);
@@ -87,6 +87,21 @@ describe('bounded Supabase transport', () => {
         expect(await response.json()).toMatchObject({ code: 'SUPABASE_UPSTREAM_522' });
         expect(fetch).toHaveBeenCalledOnce();
         expect(vi.getTimerCount()).toBe(0);
+    });
+    it('makes one attempt by default and never retries ahead of a provider cooldown', async () => {
+        const fetch = vi.fn().mockImplementation(async () => Response.json({ code: 'busy' }, { status: 503, headers: { 'Retry-After': '60' } }));
+        vi.stubGlobal('fetch', fetch);
+        await (await supabaseFetch(url)).json();
+        await (await supabaseFetch(url, undefined, 3)).json();
+        expect(fetch).toHaveBeenCalledTimes(2);
+    });
+    it('normalizes a provider rate limit and preserves its cooldown without replay', async () => {
+        const fetch = vi.fn(async () => new Response('<html>Too many requests</html>', { status: 429, headers: { 'Retry-After': '90' } }));
+        vi.stubGlobal('fetch', fetch);
+        const response = await supabaseFetch(url, undefined, 3);
+        expect(response.status).toBe(429);expect(response.headers.get('retry-after')).toBe('90');
+        expect(await response.json()).toMatchObject({ code: 'SUPABASE_RATE_LIMITED' });
+        expect(fetch).toHaveBeenCalledOnce();expect(vi.getTimerCount()).toBe(0);
     });
 
     it('honors a Request signal and stops read retries when its parent cancels', async () => {

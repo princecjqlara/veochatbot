@@ -69,7 +69,7 @@ async function fetchSupabaseOnce(input: RequestInfo | URL, init?: RequestInit): 
 }
 
 /** Retry only idempotent reads. A timed-out write may already have reached Postgres. */
-export async function supabaseFetch(input: RequestInfo | URL, init?: RequestInit, readAttempts = 3): Promise<Response> {
+export async function supabaseFetch(input: RequestInfo | URL, init?: RequestInit, readAttempts = 1): Promise<Response> {
     const method = (init?.method || (input instanceof Request ? input.method : 'GET')).toUpperCase();
     const canRetry = method === 'GET' || method === 'HEAD';
     const parentSignal = requestSignal(input, init);
@@ -82,7 +82,9 @@ export async function supabaseFetch(input: RequestInfo | URL, init?: RequestInit
         parentSignal?.throwIfAborted();
         try {
             response = await fetchSupabaseOnce(input, init);
-            if (!retryableStatuses.has(response.status) || attempt === attempts - 1) break;
+            // Provider cooldowns belong to the availability gate and caller.
+            // A transport retry must never run ahead of a Retry-After header.
+            if (response.headers.has('retry-after') || !retryableStatuses.has(response.status) || attempt === attempts - 1) break;
             await response.body?.cancel();
         } catch (error) {
             response = undefined;
@@ -91,6 +93,13 @@ export async function supabaseFetch(input: RequestInfo | URL, init?: RequestInit
     }
 
     if (!response) throw new Error('Supabase response unavailable');
+    if (response.status === 429) {
+        const retryAfter = response.headers.get('retry-after');
+        await response.body?.cancel();
+        return Response.json({ code: 'SUPABASE_RATE_LIMITED', message: 'The database is rate limited. Please retry after the server cooldown.' }, {
+            status: 429, headers: retryAfter ? { 'Retry-After': retryAfter } : undefined
+        });
+    }
     const isCloudflareTimeout = response.status >= 520 && response.status <= 524;
     const isHtmlServerError = response.status >= 500 && response.headers.get('content-type')?.includes('text/html');
     if (!isCloudflareTimeout && !isHtmlServerError) return response;

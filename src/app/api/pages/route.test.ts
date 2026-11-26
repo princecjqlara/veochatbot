@@ -62,6 +62,38 @@ function createSupabaseMock() {
 }
 
 describe('GET /api/pages', () => {
+    it('shares one metadata read during a burst while checking each request scope and rechecking later access', async () => {
+        mocks.workspaceEnabled = true;mocks.getSessionFromRequest.mockResolvedValue({ user: { id: 'burst-user' } });
+        mocks.workspaceScope.mockResolvedValue({ page_ids: ['page'] });
+        let finish!: (value: unknown) => void;
+        const result = { data: [{ page_id: 'page', pages: { id: 'page', fb_page_id: 'fb-page', name: 'Page', business_id: null, created_at: '2026-11-01', updated_at: '2026-11-01', access_token: 'token' } }], error: null };
+        const range = vi.fn().mockImplementationOnce(() => new Promise(resolve => { finish = resolve; })).mockResolvedValue(result);
+        const q = { select: () => q, eq: () => q, order: () => q, abortSignal: () => q, range };
+        mocks.getSupabaseAdmin.mockReturnValue({ from: () => q });
+        const requests = Array.from({ length: 20 }, () => GET(createRequest()));
+        await vi.waitFor(() => expect(range).toHaveBeenCalledOnce());finish(result);
+        const responses = await Promise.all(requests);
+        for (const response of responses) expect((await response.json()).pages).toHaveLength(1);
+        expect(mocks.workspaceScope).toHaveBeenCalledTimes(20);expect(mocks.getSupabaseAdmin).toHaveBeenCalledOnce();
+        mocks.workspaceScope.mockResolvedValueOnce({ page_ids: [] });
+        expect((await (await GET(createRequest())).json()).pages).toEqual([]);expect(range).toHaveBeenCalledTimes(2);
+    });
+    it('blocks a suspended account in its own live session check before any page query', async () => {
+        mocks.getSessionFromRequest.mockRejectedValueOnce(Object.assign(Error('Suspended'), { code: 'ACCOUNT_SUSPENDED' }));
+        const response = await GET(createRequest());
+        expect(response.status).toBe(403);expect((await response.json()).code).toBe('ACCOUNT_SUSPENDED');
+        expect(mocks.getSupabaseAdmin).not.toHaveBeenCalled();expect(fetch).not.toHaveBeenCalled();
+    });
+    it('returns a retryable cooldown for database admission errors instead of a generic 500', async () => {
+        mocks.getSessionFromRequest.mockResolvedValue({ user: { id: 'user_1' } });
+        const q = { select: () => q, eq: () => q, order: () => q, abortSignal: () => q,
+            range: async () => ({ data: null, error: { code: 'SUPABASE_CAPACITY_BUSY', message: 'Busy' } }) };
+        mocks.getSupabaseAdmin.mockReturnValue({ from: () => q });
+        const response = await GET(createRequest());
+        expect(response.status).toBe(503);expect(response.headers.get('retry-after')).toBe('30');
+        expect(await response.json()).toMatchObject({ code: 'DATABASE_UNAVAILABLE', retryable: true });
+        expect(fetch).not.toHaveBeenCalled();
+    });
     afterEach(() => { vi.unstubAllEnvs(); });
     beforeEach(() => {
         pageConnectionCache.clear();

@@ -39,14 +39,15 @@ export async function middleware(request: NextRequest) {
     const token = await getToken({ req: request });
     if (!token?.id) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     if (token.facebookId || token.accessToken) return NextResponse.json({ error: 'Facebook sign-in has been removed. Sign in with email and password.' }, { status: 401 });
-    // Workspace routes verify this signed identity and current database scope
+    // Workspace and Pages handlers verify identity and current database scope
     // themselves. Do not repeat the same expensive scope RPC in the middleware.
-    if (path.startsWith('/api/workspace') || ['/api/facebook/connect', '/api/facebook/pages', '/api/facebook/authorize'].includes(path)) return NextResponse.next();
+    if (path.startsWith('/api/workspace') || (path === '/api/pages' && request.method === 'GET') || ['/api/facebook/connect', '/api/facebook/pages', '/api/facebook/authorize'].includes(path)) return NextResponse.next();
     try {
+        const signal = AbortSignal.timeout(10_000);
         const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL, key = process.env.SUPABASE_SERVICE_ROLE_KEY;
         const headers = { apikey: key!, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' };
         const read = async (fn: string, args: any) => {
-            const r = await fetch(`${url}/rest/v1/rpc/${fn}`, { method: 'POST', headers, body: JSON.stringify(args), cache: 'no-store' });
+            const r = await fetch(`${url}/rest/v1/rpc/${fn}`, { method: 'POST', headers, body: JSON.stringify(args), cache: 'no-store', signal });
             if (!r.ok) throw new Error('Authorization unavailable');
             return r.json();
         };
@@ -82,6 +83,6 @@ export async function middleware(request: NextRequest) {
         walk(body); walk(Object.fromEntries(request.nextUrl.searchParams));
         if (refs.length && !await read('veo_authorize_resources', { p_actor: token.id, p_refs: refs })) return forbidden();
         return NextResponse.next();
-    } catch { return NextResponse.json({ error: 'Workspace authorization is unavailable' }, { status: 503 }); }
+    } catch { return NextResponse.json({ error: 'Workspace authorization is temporarily unavailable. Please retry shortly.', retryable: true }, { status: 503, headers: { 'Cache-Control': 'no-store', 'Retry-After': '30' } }); }
 }
 export const config = { matcher: ['/api/:path*'] };

@@ -31,9 +31,17 @@ it('allows a member receipt during the live bulk pause after checking seller and
 });
 it('blocks a critical disk before reserving or uploading an image', async () => {
     storage.status = 'critical';
+    Object.assign(storage, { metrics_fresh: true, disk_size_bytes: 2000000000, disk_available_bytes: 200000000 });
     const response = await POST(request());
-    expect(response.status).toBe(503);expect((await response.json()).error).toContain('nearly full');
+    expect(response.status).toBe(503);expect((await response.json()).error).toContain('free disk space');
     expect(m.from).not.toHaveBeenCalled();expect(m.upload).not.toHaveBeenCalled();
+});
+it('accepts a CD receipt with fresh free disk space while bulk imports stay paused', async () => {
+    Object.assign(storage, { status: 'critical', database_bytes: 470000000, metrics_fresh: true,
+        disk_size_bytes: 2077073408, disk_available_bytes: 1262624768 });
+    const req = request();const form = await req.formData();form.set('receipt_kind', 'closed');
+    const response = await POST(new NextRequest(req.url, { method: 'POST', headers: { Origin: 'https://veo.test' }, body: form }));
+    expect(response.status).toBe(201);expect(m.upload).toHaveBeenCalledOnce();expect(storage.optional_work_paused).toBe(true);
 });
 it('keeps revoked member access, cross-origin requests and invalid image contents out of storage', async () => {
     expect((await POST(request('https://other.test'))).status).toBe(403);expect(m.scope).not.toHaveBeenCalled();

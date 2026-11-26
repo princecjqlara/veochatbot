@@ -5,26 +5,39 @@ import { verifyWebhookSignature } from './facebook';
 import { messengerTimestamp } from './messenger-timestamp';
 import { veoEventReplay } from './veo-event-context';
 import { runBackgroundJob } from './background-run';
+import { requestDeadline } from './request-deadline';
 
 export async function receiveWorkspaceEvents(request: Request) {
     const raw = await request.text(), secret = process.env.FACEBOOK_APP_SECRET;
     if (!secret || !verifyWebhookSignature(raw, request.headers.get('x-hub-signature-256') || '', secret)) return NextResponse.json({ error: 'Invalid signature' }, { status: 401 });
+    let payload;
+    try { payload = JSON.parse(raw); }
+    catch { return NextResponse.json({ error: 'Invalid webhook payload' }, { status: 400 }); }
+    // These app-level subscriptions share the callback, but have no workspace
+    // message handler. A 503 would make Meta repeatedly redeliver ignored data.
+    if (['ad_account', 'permissions'].includes(payload?.object)) return NextResponse.json({ received: true, ignored: payload.object });
+    if (payload?.object !== 'page' || !Array.isArray(payload.entry) || payload.entry.some((entry: any) => !entry || typeof entry.id !== 'string')) {
+        return NextResponse.json({ error: 'Invalid page event' }, { status: 400 });
+    }
     try {
-        const payload = JSON.parse(raw);
-        if (payload.object !== 'page' || !Array.isArray(payload.entry)) throw new Error('Invalid page event');
-        const db = getSupabaseAdmin();
+        await requestDeadline(async signal => {
+        const db = getSupabaseAdmin(signal, 'ingest');
+        const seen = new Set<string>();
         for (const entry of payload.entry) {
             for (const key of ['messaging', 'standby', 'changes']) for (const event of entry[key] || []) {
                 const at = messengerTimestamp(event.timestamp ?? entry.time);
                 if (at == null) continue; // Unknown event dates cannot be represented as launch-period history.
                 const envelope = { object: 'page', entry: [{ id: entry.id, time: entry.time, [key]: [event] }] };
                 const id = `${entry.id}:${key}:${event.message?.mid || createHash('sha256').update(JSON.stringify(event)).digest('hex')}`;
+                if (seen.has(id)) continue;
                 const saved = await db.rpc('veo_ingest_event', { p_fb_page: entry.id, p_key: id, p_at: new Date(at).toISOString(), p_payload: envelope });
                 if (saved.error) throw new Error('Event persistence unavailable');
+                seen.add(id);
             }
         }
+        }, 8000, request.signal);
         return NextResponse.json({ received: true }, { status: 200 });
-    } catch { return NextResponse.json({ error: 'Event persistence failed; retry required' }, { status: 503 }); }
+    } catch { return NextResponse.json({ error: 'Event persistence failed; retry required' }, { status: 503, headers: { 'Cache-Control': 'no-store', 'Retry-After': '30' } }); }
 }
 export async function processWorkspaceEvents(handler: (request: NextRequest) => Promise<Response>, origin: string, processingBudgetMs = 210000, options: { maxEvents?: number } = {}) {
     if (process.env.VEO_WORKSPACE_ENABLED === 'true') {

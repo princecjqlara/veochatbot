@@ -22,7 +22,7 @@ export async function GET(request: NextRequest) {
         if (from < philippineDate(new Date(scope.launch_at)) || to > philippineDate()) return json({ error: 'Choose Philippine dates from launch through today' }, 400);
         if ((scope.role === 'member' && worker !== scope.user_id) || (page && (!uuid(page) || !scope.page_ids.includes(page)))) return json({ error: 'Employee or Page access denied' }, 403);
         const result = await readVeoReport(signal => {
-            const query = getSupabaseAdmin().rpc('veo_employee_profile', { p_actor: scope.user_id, p_worker: worker, p_from: from, p_to: to, p_page: page });
+            const query = getSupabaseAdmin(undefined, 'reports').rpc('veo_employee_profile', { p_actor: scope.user_id, p_worker: worker, p_from: from, p_to: to, p_page: page });
             return typeof query.abortSignal === 'function' ? query.abortSignal(signal) : query;
         });
         if (result.error) return json({ error: result.error.message }, result.error.code === '42501' ? 403 : 400);

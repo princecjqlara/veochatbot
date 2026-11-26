@@ -27,6 +27,24 @@ it('keeps personal profile reads restricted to the actor', async () => {
     const db = database({ veo_accounts: [{ user_id: 'self', tenant_id: 'tenant' }, { user_id: 'worker', tenant_id: 'tenant' }], users: [{ id: 'self' }, { id: 'worker' }] });
     expect((await loadVeoAccountDirectory(db, scope, true)).map(a => a.id)).toEqual(['self']);
 });
+it('shares concurrent directory reads for the same live scope and returns independent results', async () => {
+    const db = database({ veo_accounts: [{ user_id: 'self', tenant_id: 'tenant' }], users: [{ id: 'self', name: 'Self' }], user_pages: [{ user_id: 'self', page_id: 'allowed' }] });
+    const results = await Promise.all(Array.from({ length: 20 }, () => loadVeoAccountDirectory(db, scope)));
+    expect(db.reads).toHaveLength(3);
+    results[0][0].name = 'Changed by a caller';results[0][0].page_ids.push('forbidden');
+    expect(results[1][0]).toMatchObject({ name: 'Self', page_ids: ['allowed'] });
+    await loadVeoAccountDirectory(db, scope);expect(db.reads).toHaveLength(6);
+});
+it('keeps different actors, grant sets, and personal reads out of each other’s pending results', async () => {
+    const db = database({ veo_accounts: [{ user_id: 'self', tenant_id: 'tenant' }, { user_id: 'worker', tenant_id: 'tenant' }], users: [{ id: 'self' }, { id: 'worker' }], user_pages: [{ user_id: 'worker', page_id: 'allowed' }] });
+    const [personal, branch, other, revoked] = await Promise.all([
+        loadVeoAccountDirectory(db, scope, true), loadVeoAccountDirectory(db, scope),
+        loadVeoAccountDirectory(db, { ...scope, user_id: 'worker', worker_ids: [] }),
+        loadVeoAccountDirectory(db, { ...scope, page_ids: [] })
+    ]);
+    expect(personal.map(a => a.id)).toEqual(['self']);expect(branch).toHaveLength(2);
+    expect(other.map(a => a.id)).toEqual(['worker']);expect(revoked.every(a => a.page_ids.length === 0)).toBe(true);
+});
 it('keeps missing login evidence unknown and excludes the Owner and departed accounts from staff setup counts', () => {
     expect(staffLoginReadiness([{ role: 'owner', is_active: true }, { role: 'member', active: false, is_active: false },
         { role: 'manager', active: true, is_active: true }, { role: 'member', active: true, is_active: false }, { role: 'team_leader', active: true }]))

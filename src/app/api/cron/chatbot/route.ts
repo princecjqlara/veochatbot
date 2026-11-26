@@ -45,7 +45,11 @@ async function processChatbotSchedule() {
             else console.error('[CHATBOT_CRON] ' + name + ' failed:', error);
         }
     };
-    await run('inboundRecovery', () => recoverMissingChatbotMessages());
+    // Webhooks collect live messages. A missed-message safety scan does not
+    // need to reread three Facebook inboxes on every minute's follow-up tick.
+    if (process.env.VEO_WORKSPACE_ENABLED !== 'true' || Math.floor(Date.now() / 60000) % 5 === 0) {
+        await run('inboundRecovery', () => recoverMissingChatbotMessages());
+    } else results.inboundRecovery = { skipped: true, reason: 'recovery_scan_not_due' };
     // Refresh staff handoffs before any scheduled continuation or follow-up.
     // Each actual delivery also rechecks the saved and live Messenger guards.
     await run('messagingAutoTag', () => processOneMessagingAutoTagPage({ chatbotOnly: true }));

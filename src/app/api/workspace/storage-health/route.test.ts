@@ -14,3 +14,12 @@ it('exposes storage measurements only to the active owner', async () => {
 it('does not report a healthy disk when the database is unavailable', async () => {
     m.session.mockResolvedValue({ user: { id: 'owner', role: 'owner' } });m.rpc.mockResolvedValueOnce({ error: { code: 'PGRST002' } });expect((await GET(request())).status).toBe(503);
 });
+it('reports receipt availability independently of the bulk budget, using the upload guard', async () => {
+    m.session.mockResolvedValue({ user: { id: 'owner', role: 'owner' } });
+    const state = { status: 'critical', database_bytes: 470000000, optional_work_paused: true,
+        metrics_fresh: true, disk_size_bytes: 2077073408, disk_available_bytes: 1262624768 };
+    m.rpc.mockResolvedValueOnce({ data: state });
+    expect(await (await GET(request())).json()).toMatchObject({ optional_work_paused: true, receipt_uploads_available: true });
+    m.rpc.mockResolvedValueOnce({ data: { ...state, disk_available_bytes: 200000000 } });
+    expect(await (await GET(request())).json()).toMatchObject({ receipt_uploads_available: false, receipt_uploads_reason: 'disk_full' });
+});

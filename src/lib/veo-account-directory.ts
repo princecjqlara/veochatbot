@@ -1,6 +1,9 @@
 import { fetchAllSupabaseRows, SUPABASE_IN_FILTER_BATCH_SIZE } from './supabase-pagination';
 import { requestDeadline } from './request-deadline';
 import type { WorkspaceScope } from './veo-workspace';
+import { PendingReads } from './pending-reads';
+
+const pendingDirectories = new WeakMap<object, PendingReads>();
 
 export function staffLoginReadiness(accounts: any[]) {
     const staff = accounts.filter(a => a.active !== false && a.role !== 'owner');
@@ -21,7 +24,10 @@ export async function planningLoginReadiness(db: any, plans: any[]) {
 /** Complete, live branch directory. Do not calculate unrelated financial reports. */
 export async function loadVeoAccountDirectory(db: any, scope: WorkspaceScope, personal = false) {
     const ids = personal ? [scope.user_id] : [...new Set([scope.user_id, ...scope.worker_ids])];
-    return requestDeadline(async signal => {
+    let pending = pendingDirectories.get(db);
+    if (!pending) { pending = new PendingReads();pendingDirectories.set(db, pending); }
+    const key = JSON.stringify([scope.user_id, scope.tenant_id, scope.role, personal, [...ids].sort(), [...scope.page_ids].sort()]);
+    return pending.read(key, () => requestDeadline(async signal => {
         const all = (query: any) => fetchAllSupabaseRows<any>(typeof query.abortSignal === 'function' ? query.abortSignal(signal) : query);
         async function batches(values: string[], read: (batch: string[]) => any) {
             const rows: any[] = [];
@@ -41,5 +47,6 @@ export async function loadVeoAccountDirectory(db: any, scope: WorkspaceScope, pe
         const allowed = new Set(scope.page_ids);
         for (const p of pages) if (allowed.has(p.page_id)) { const list = grants.get(p.user_id) || []; list.push(p.page_id); grants.set(p.user_id, list); }
         return accounts.map(a => ({ ...a, ...identities.get(a.user_id), id: a.user_id, page_ids: grants.get(a.user_id) || [] })).sort((a, b) => String(a.name).localeCompare(String(b.name)) || a.id.localeCompare(b.id));
-    }, 12000).catch(() => { throw Object.assign(Error('Complete account directory is temporarily unavailable'), { status: 503, code: 'DATABASE_UNAVAILABLE' }); });
+    }, 12000).catch(() => { throw Object.assign(Error('Complete account directory is temporarily unavailable'), { status: 503, code: 'DATABASE_UNAVAILABLE' }); }))
+        .then(rows => rows.map(row => ({ ...row, page_ids: [...row.page_ids] })));
 }

@@ -31,18 +31,30 @@ function getSupabaseServiceKey() {
 type GenericSupabaseClient = SupabaseClient<any, 'public', any>;
 
 let supabaseBrowserClient: GenericSupabaseClient | null = null;
-let supabaseAdminClient: GenericSupabaseClient | null = null;
-let supabaseAccessClient: GenericSupabaseClient | null = null;
-let supabaseInteractiveClient: GenericSupabaseClient | null = null;
+type Purpose = 'default' | 'access' | 'interactive' | 'ingest' | 'calendar' | 'reports';
+const serverClients: Partial<Record<Purpose, GenericSupabaseClient>> = {};
 // A server request makes one attempt. Retrying at every layer multiplies load
 // during an outage; the gate allows one recovery probe after a short cooldown.
 const adminFetch = createSupabaseAvailabilityGate((input, init) => supabaseFetch(input, init, 1));
 // A failed report or background batch must not open the sign-in/permission
 // circuit. Access still checks the live database and has its own outage gate.
-const accessFetch = createSupabaseAvailabilityGate((input, init) => supabaseFetch(input, init, 1));
+const accessFetch = createSupabaseAvailabilityGate((input, init) => supabaseFetch(input, init, 1), 4, ['veo_access_context']);
 // Basic directory and contact reads must not inherit a heavy report/cron
 // timeout. This still checks the live database and gates its own real outages.
 const interactiveFetch = createSupabaseAvailabilityGate((input, init) => supabaseFetch(input, init, 1));
+// Persisting live webhook events must not inherit an optional scan's outage.
+// Each lane still checks the live database and has a bounded burst budget.
+const ingestFetch = createSupabaseAvailabilityGate((input, init) => supabaseFetch(input, init, 1));
+// Calendar fallback must not inherit a background worker's circuit state.
+// Bound its reads to two slots, including across simultaneous report requests.
+const calendarFetch = createSupabaseAvailabilityGate((input, init) => supabaseFetch(input, init, 1), 2,
+    ['veo_scope', 'veo_calendar_inputs', 'veo_calendar_day_details', 'veo_salary_report']);
+// Salary and other user-requested reports must not inherit background-job
+// saturation or cooldowns. Keep their own read budget small as well.
+const reportFetch = createSupabaseAvailabilityGate((input, init) => supabaseFetch(input, init, 1), 2,
+    ['veo_salary_report', 'veo_calendar_finance', 'veo_operations', 'veo_employee_profile',
+        'veo_business_insights', 'veo_creative_inputs', 'veo_workflow_warnings']);
+const serverFetches = { default: adminFetch, access: accessFetch, interactive: interactiveFetch, ingest: ingestFetch, calendar: calendarFetch, reports: reportFetch };
 
 export function getSupabaseClient(): GenericSupabaseClient {
     if (!supabaseBrowserClient) {
@@ -51,10 +63,10 @@ export function getSupabaseClient(): GenericSupabaseClient {
     return supabaseBrowserClient;
 }
 
-export function getSupabaseAdmin(signal?: AbortSignal, purpose: 'default' | 'access' | 'interactive' = 'default'): GenericSupabaseClient {
-    const existing = purpose === 'access' ? supabaseAccessClient : purpose === 'interactive' ? supabaseInteractiveClient : supabaseAdminClient;
+export function getSupabaseAdmin(signal?: AbortSignal, purpose: Purpose = 'default'): GenericSupabaseClient {
+    const existing = serverClients[purpose];
     if (existing && !signal) return existing;
-    const fetcher = purpose === 'access' ? accessFetch : purpose === 'interactive' ? interactiveFetch : adminFetch;
+    const fetcher = serverFetches[purpose];
     const client = createClient(getSupabaseUrl(), getSupabaseServiceKey(), {
         global: { fetch: signal ? (input, init) => fetcher(input, {
             ...init, signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal
@@ -65,8 +77,6 @@ export function getSupabaseAdmin(signal?: AbortSignal, purpose: 'default' | 'acc
         }
     });
     if (signal) return client;
-    if (purpose === 'access') supabaseAccessClient = client;
-    else if (purpose === 'interactive') supabaseInteractiveClient = client;
-    else supabaseAdminClient = client;
+    serverClients[purpose] = client;
     return client;
 }

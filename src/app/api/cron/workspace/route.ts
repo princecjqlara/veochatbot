@@ -9,7 +9,7 @@ import { processVeoSourceJobs } from '@/lib/veo-source-jobs';
 import { cleanupWorkspacePhotos } from '@/lib/veo-photo-cleanup';
 import { runBackgroundJob } from '@/lib/background-run';
 import { queueReceiptDeletions } from '@/lib/veo-receipt-deletion';
-import { requireStorageForOptionalWork } from '@/lib/veo-storage-health';
+import { requireCapacityForMaintenance, requireStorageForOptionalWork } from '@/lib/veo-storage-health';
 import { cleanupDeliveredReceiptPhotos } from '@/lib/veo-delivered-photo-cleanup';
 import { runMaintenancePhase } from '@/lib/veo-maintenance-phase';
 export const dynamic = 'force-dynamic';
@@ -42,8 +42,11 @@ async function processWorkspace(request: NextRequest) {
 
         let optionalWorkPaused = false;
         try { await requireStorageForOptionalWork(db); } catch { optionalWorkPaused = true; }
-        let operations: any = { error: true }, maintenanceRetry = optionalWorkPaused;
-        if (!optionalWorkPaused) {
+        let operations: any = { error: true }, maintenanceRetry = false;
+        // A bulk import pause must not strand salary corrections or current
+        // capacity snapshots. Admit bounded upkeep using actual resource data.
+        try {
+            await requireCapacityForMaintenance(db);
             try {
                 const maintained = await runMaintenancePhase(db, 'salary', async () => db.rpc('veo_maintenance'));
                 maintenanceRetry = 'error' in maintained && !!maintained.error;
@@ -52,23 +55,26 @@ async function processWorkspace(request: NextRequest) {
             if (maintenanceRetry) optionalWorkPaused = true;
             else try {
                 operations = await runMaintenancePhase(db, 'operations', async () => {
-                    try { await requireStorageForOptionalWork(db); }
+                    try { await requireCapacityForMaintenance(db); }
                     catch (error) { optionalWorkPaused = true;throw error; }
                     return db.rpc('veo_operations_maintenance');
                 });
             } catch { /* Preserve collection during a planning outage. */ }
-        }
+        } catch { maintenanceRetry = true;optionalWorkPaused = true; }
         let intakeRetry = false;
         try { const cleaned = await db.rpc('veo_telegram_intake_maintenance');intakeRetry = !!cleaned.error; } catch { intakeRetry = true; }
         // Editor dispatch has an independent minute worker so maintenance and
         // enrichment cannot prevent a due offer from being considered.
-        let sourceRetry = optionalWorkPaused, budgetRetry = optionalWorkPaused;
+        let sourceRetry = false, budgetRetry = optionalWorkPaused;
+        // These two leased source checks unblock existing receipt evidence;
+        // they do not start a historical contact or message import.
+        try { await requireCapacityForMaintenance(db);const sources = await processVeoSourceJobs(2, 25000);sourceRetry = sources.retried > 0; }
+        catch { sourceRetry = true; }
         if (!optionalWorkPaused) {
-            try { await requireStorageForOptionalWork(db); } catch { optionalWorkPaused = true;sourceRetry = true;budgetRetry = true; }
+            try { await requireStorageForOptionalWork(db); } catch { optionalWorkPaused = true;budgetRetry = true; }
         }
         if (!optionalWorkPaused) {
             try { await processJevInterruptionReviews({ limit: 1, timeBudgetMs: 20000 }); } catch { /* Keep the bot paused and retry independently of editor dispatch. */ }
-            try { await processVeoSourceJobs(2, 25000); } catch { sourceRetry = true; }
             try { await refreshPageBudgets(); } catch { budgetRetry = true; }
         }
         // The independent workspace-events worker continues live collection.

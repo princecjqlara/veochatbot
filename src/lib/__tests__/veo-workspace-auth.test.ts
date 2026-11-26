@@ -10,11 +10,21 @@ describe('VEO authentication boundary', () => {
         vi.stubEnv('VEO_WORKSPACE_ENABLED', 'true');vi.mocked(getToken).mockResolvedValue({ id: 'member' });
         const fetcher = vi.fn(async () => new Response(JSON.stringify({ suspension: { id: 'suspension', reason: 'Review' } })));
         vi.stubGlobal('fetch', fetcher);
-        for (const path of ['/api/pages', '/api/facebook/messages/send', '/api/campaigns', '/api/exports']) {
+        for (const path of ['/api/facebook/messages/send', '/api/campaigns', '/api/exports']) {
             const response = await middleware(new NextRequest('https://veo.test' + path));
             expect(response.status).toBe(403);expect((await response.json()).code).toBe('ACCOUNT_SUSPENDED');
         }
-        expect(fetcher.mock.calls).toHaveLength(4);
+        expect(fetcher.mock.calls).toHaveLength(3);
+    });
+    it('delegates only an authenticated Pages GET to its live-scoped handler without another permission query', async () => {
+        vi.stubEnv('VEO_WORKSPACE_ENABLED', 'true');vi.mocked(getToken).mockResolvedValue({ id: 'member' });
+        const fetcher = vi.fn(async () => Response.json({ role: 'member', launch_at: '2026-11-05' }));vi.stubGlobal('fetch', fetcher);
+        expect((await middleware(new NextRequest('https://veo.test/api/pages'))).headers.get('x-middleware-next')).toBe('1');
+        expect(fetcher).not.toHaveBeenCalled();
+        expect((await middleware(new NextRequest('https://veo.test/api/pages', { method: 'POST' }))).status).toBe(403);
+        expect(fetcher).toHaveBeenCalledOnce();
+        vi.mocked(getToken).mockResolvedValue(null);
+        expect((await middleware(new NextRequest('https://veo.test/api/pages'))).status).toBe(401);
     });
     beforeEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
     afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });

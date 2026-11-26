@@ -1,4 +1,4 @@
-import {afterEach,expect,it,vi} from 'vitest';
+import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {NextRequest} from 'next/server';
 import fs from 'node:fs';
 const m=vi.hoisted(()=>({rpc:vi.fn(),events:vi.fn(),identity:vi.fn(),job:vi.fn((_name:any,fn:any)=>fn())}));
@@ -9,7 +9,8 @@ vi.mock('@/lib/background-run',()=>({runBackgroundJob:m.job}));
 vi.mock('@/app/api/facebook/webhook/route',()=>({POST:vi.fn()}));
 import {GET} from './route';
 import {GET as identities} from '../contact-identities/route';
-afterEach(()=>{vi.clearAllMocks();vi.unstubAllEnvs();});
+beforeEach(()=>{vi.spyOn(Date,'now').mockReturnValue(Date.parse('2026-11-24T00:01:00Z'));});
+afterEach(()=>{vi.clearAllMocks();vi.unstubAllEnvs();vi.restoreAllMocks();});
 const request=(auth=true)=>new NextRequest('https://veo.test/api/cron/workspace-events',{headers:auth?{Authorization:'Bearer cron'}:{}});
 it('requires authentication before either collector touches the database',async()=>{
  vi.stubEnv('CRON_SECRET','cron');expect((await GET(request(false))).status).toBe(401);expect((await identities(request(false))).status).toBe(401);expect(m.rpc).not.toHaveBeenCalled();expect(m.identity).not.toHaveBeenCalled();
@@ -17,11 +18,15 @@ it('requires authentication before either collector touches the database',async(
 it('processes live events independently of salary and planning and starts by recovering client identities',async()=>{
  vi.stubEnv('CRON_SECRET','cron');vi.stubEnv('VEO_WORKSPACE_ENABLED','true');m.rpc.mockResolvedValue({data:12});m.events.mockResolvedValue(200);
  const r=await GET(request());expect(await r.json()).toEqual({ok:true,contacts_recovered:12,processed:200});
- expect(m.rpc).toHaveBeenCalledWith('veo_recover_queued_contact_identities',{p_limit:1000});expect(m.events).toHaveBeenCalledWith(expect.any(Function),'https://veo.test',140000,{maxEvents:1000});
+ expect(m.rpc).toHaveBeenCalledWith('veo_recover_queued_contact_identities',{p_limit:100});expect(m.events).toHaveBeenCalledWith(expect.any(Function),'https://veo.test',140000,{maxEvents:1000});
  expect(m.rpc.mock.invocationCallOrder[0]).toBeLessThan(m.events.mock.invocationCallOrder[0]);
 });
-it('keeps live collection every minute and staggers background identity scans every five minutes',()=>{
+it('drains live messages on other minutes without running another identity safety scan',async()=>{
+ vi.stubEnv('CRON_SECRET','cron');vi.stubEnv('VEO_WORKSPACE_ENABLED','true');vi.spyOn(Date,'now').mockReturnValue(Date.parse('2026-11-24T00:02:00Z'));m.events.mockResolvedValue(20);
+ const r=await GET(request());expect(await r.json()).toEqual({ok:true,contacts_recovered:0,processed:20});expect(m.rpc).not.toHaveBeenCalled();expect(m.events).toHaveBeenCalledOnce();
+});
+it('keeps live collection every minute and staggers background identity imports every fifteen minutes',()=>{
  const config=JSON.parse(fs.readFileSync('vercel.json','utf8'));
  expect(config.crons).toContainEqual({path:'/api/cron/workspace-events',schedule:'* * * * *'});
- expect(config.crons).toContainEqual({path:'/api/cron/contact-identities',schedule:'4-59/5 * * * *'});
+ expect(config.crons).toContainEqual({path:'/api/cron/contact-identities',schedule:'9-59/15 * * * *'});
 });

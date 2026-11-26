@@ -9,6 +9,11 @@ const contact = { id: 'client', page_id: 'page', name: 'Client', pipeline_stage:
 const order = { id: 'order', total_minor: 10000, paid_minor: 2000, currency: 'PHP' };
 const commission = { target: 3, closed: 3, done: 2, rate: 35, totals: [{ currency: 'PHP', gross_minor: 20000, commission_minor: 7000 }], provisional: true };
 const props = { contact, seller: 'worker', order, kind: 'done', version: 0, loading: false, onSaved: vi.fn() };
+it('shows a daily override instead of normal quota estimates, including an explicit zero rate', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ...commission, rate: 0, daily_settings: { percent: 0, reason: 'Correct selected date' } })));
+    await act(async () => { view = create(createElement(Details, props)); });
+    const output = text(view.toJSON()); expect(output).toContain('Daily override · 0%'); expect(output).toContain('Correct selected date'); expect(output).not.toContain('Still needed:'); expect(output).not.toContain('At 35% if either quota is missed'); expect(output).toContain('daily override of 0%');
+});
 it('shows fixed manager commission below quota without claiming quota qualification', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ...commission, closed: 0, done: 0, rate: 40, manager_immunity: true }))));
     await act(async () => { view = create(createElement(Details, props)); });

@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useHourlyReportRefresh } from '@/lib/use-hourly-report-refresh';
 const date = (offset = 0) => new Date(Date.now() + 8 * 3600000 + offset * 86400000).toISOString().slice(0, 10);
-export default function VeoAdsConnection({ onRefreshed }: { onRefreshed?: () => void }) {
+export default function VeoAdsConnection({ onRefreshed, notifyAutomaticRefresh = true }: { onRefreshed?: () => void; notifyAutomaticRefresh?: boolean }) {
     const [state, setState] = useState<any>(null), [error, setError] = useState(''), [message, setMessage] = useState(''), [busy, setBusy] = useState(false);
     const [from, setFrom] = useState(() => date(-92)), [to, setTo] = useState(() => date());
     const mounted = useRef(true), auto = useRef(false), readId = useRef(0);
@@ -19,7 +19,7 @@ export default function VeoAdsConnection({ onRefreshed }: { onRefreshed?: () => 
     useEffect(() => { mounted.current = true; void load().catch(e => { if (mounted.current) setError(e.message); }); return () => { mounted.current = false; }; }, [load]);
     useHourlyReportRefresh(async () => {
         const body = await load();
-        if (body && (body.last_synced_at !== state?.last_synced_at || state?.refresh_running && !body.refresh_running)) refreshCallback.current?.();
+        if (notifyAutomaticRefresh && body && (body.last_synced_at !== state?.last_synced_at || state?.refresh_running && !body.refresh_running)) refreshCallback.current?.();
     }, !state?.hidden);
     useEffect(() => {
         if (typeof window === 'undefined') return;

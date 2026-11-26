@@ -19,7 +19,10 @@ export class PageConnectionCache {
         const entry: { expires: number; value?: Status; pending?: Promise<Status> } = { expires: 0 };
         const pending = Promise.resolve().then(read).then(value => {
             entry.value = value;
-            entry.expires = Date.now() + (value.tokenStatus === 'unknown' || value.webhookStatus === 'unknown' ? 3000 : 30000);
+            // Explicit refreshes and changed tokens still probe immediately.
+            // Live workspace access is checked separately on every request.
+            const ready = value.tokenStatus === 'valid' && value.webhookStatus === 'ready';
+            entry.expires = Date.now() + (ready ? 300000 : 30000);
             return value;
         }).catch(error => { this.entries.delete(key); throw error; }).finally(() => { entry.pending = undefined; });
         entry.pending = pending;

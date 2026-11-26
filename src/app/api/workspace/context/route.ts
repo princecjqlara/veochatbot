@@ -6,7 +6,7 @@ import { readVeoRpc } from '@/lib/veo-report-read';
 import { loadVeoAccountDirectory, staffLoginReadiness } from '@/lib/veo-account-directory';
 
 export const dynamic = 'force-dynamic';
-const reply = (data: any, status = 200) => NextResponse.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
+const reply = (data: any, status = 200) => NextResponse.json(data, { status, headers: { 'Cache-Control': 'no-store', ...(status === 503 ? { 'Retry-After': '30' } : {}) } });
 export async function GET(request: NextRequest) {
     try {
         const session = await getSessionFromRequest(request);

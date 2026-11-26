@@ -8,6 +8,7 @@ import VeoDeferredSection from '@/components/VeoDeferredSection';
 import VeoPageState from '@/components/VeoPageState';
 import { createSearchSchedule } from '@/lib/search-schedule';
 import { startAdaptivePolling } from '@/lib/adaptive-polling';
+import { responseError } from '@/lib/retry-after';
 const PanelLoading = () => <VeoPageState title="Opening section" />;
 const VeoWorkspaceContacts = dynamic(() => import('@/components/VeoWorkspaceContacts'), { loading: PanelLoading });
 const VeoTeamsDashboard = dynamic(() => import('@/components/VeoTeamsDashboard'), { loading: PanelLoading });
@@ -52,6 +53,7 @@ function Workspace() {
     const [role, setRole] = useState('member'), [parent, setParent] = useState(''), [assigned, setAssigned] = useState<string[]>([]);
     const [offset, setOffset] = useState(0), pendingRequests = useRef(new Map<string, string>());
     const refreshGeneration = useRef(0);
+    const loadRetryDelay = useRef(30000);
     const contactSearchSchedule = useRef(createSearchSchedule(query));
     async function refresh(signal?: AbortSignal) {
         const generation = ++refreshGeneration.current;
@@ -62,10 +64,10 @@ function Workspace() {
         const endpoint = lightweight ? '/api/workspace/new-clients?context=1' : contextual ? `/api/workspace/context?view=${encodeURIComponent(view)}&date=${encodeURIComponent(day)}${accounts}` : `/api/workspace?${filters}`;
         const r = await fetch(endpoint, { signal });
         let body = await r.json();
-        if (!r.ok) throw Object.assign(new Error(body.error), { status: r.status });
+        if (!r.ok) throw responseError(r, body.error);
         if (contextual && ['calendar', 'budget'].includes(view) && !['owner', 'team_leader'].includes(body.scope?.role)) {
             const fallback = await fetch(`/api/workspace?${filters}`, { signal }), result = await fallback.json();
-            if (!fallback.ok) throw Object.assign(new Error(result.error), { status: fallback.status });body = result;
+            if (!fallback.ok) throw responseError(fallback, result.error);body = result;
         }
         if (generation !== refreshGeneration.current) return;
         const next = lightweight ? { scope: body.scope, accounts: [], tomorrow: [] } : body;
@@ -89,7 +91,8 @@ function Workspace() {
         void refresh(controller.signal).catch(e => {
             if (!controller.signal.aborted) {
                 setLoadError(e.message || 'The workspace could not be loaded.');
-                setRetryableLoad(e.status >= 500 || e instanceof TypeError);
+                loadRetryDelay.current = Math.max(30000, e.retryAfterMs || 0);
+                setRetryableLoad(e.status === 429 || e.status >= 500 || e instanceof TypeError);
             }
         });
         return () => { controller.abort(); refreshGeneration.current++; };
@@ -98,7 +101,7 @@ function Workspace() {
     }, [day, view, dealStatus, retry]); // eslint-disable-line react-hooks/exhaustive-deps
     useEffect(() => {
         if (!loadError || !retryableLoad || data && loadedArea === view) return;
-        const timer = setTimeout(() => setRetry(value => value + 1), 30000);
+        const timer = setTimeout(() => setRetry(value => value + 1), loadRetryDelay.current);
         return () => clearTimeout(timer);
     }, [loadError, retryableLoad, data, loadedArea, view]);
     useEffect(() => {
@@ -116,7 +119,7 @@ function Workspace() {
                 try {
                     const filters = new URLSearchParams({ search: query, offset: String(contactOffset), ...(page ? { page_id: page } : {}) });
                     const r = await fetch('/api/workspace/contacts?' + filters, { signal, cache: 'no-store' });
-                    const b = await r.json();if (!r.ok) throw Error(b.error);
+                    const b = await r.json();if (!r.ok) throw responseError(r, b.error);
                     if (!signal.aborted) { setContacts(b.items || []);setContactTotal(b.total || 0);setContactsLoading(false); }
                 } catch (e:any) { if (!signal.aborted) { setContactsLoading(false);setMessage(e.message); }throw e; }
             }, { intervalMs: 30000, immediate: true });
@@ -175,7 +178,7 @@ function Workspace() {
         {executive && activeView === 'budget' && <VeoPageBudget refreshToken={data} scope={data.scope} submit={submit} />}
         {executive && activeView === 'dashboard' && <VeoDeferredSection title="Detailed team results"><VeoOperationsPanel scope={data.scope} pages={pages} submit={submit} busy={busy} refreshToken={data} workDate={day} mode="dashboard" /></VeoDeferredSection>}
         {(['performance', 'rankings', 'salary', 'clients', 'deals'].includes(activeView) || (!executive && activeView === 'dashboard')) && <VeoOperationsPanel key={activeView} scope={data.scope} pages={pages} submit={submit} busy={busy} refreshToken={data} workDate={day} initialSearch={params.get('client_search') || ''} initialWorkerId={params.get('worker_id') || ''} mode={activeView === 'deals' ? dealStatus : activeView} />}
-        {(activeView === 'capacity' || (!executive && activeView === 'dashboard')) && <VeoCapacitySummary scope={data.scope} accounts={data.accounts} capacity={data.capacity} personal={data.salary.find((s: any) => s.user_id === data.scope.user_id)} />}
+        {(activeView === 'capacity' || (!executive && activeView === 'dashboard')) && <VeoCapacitySummary scope={data.scope} accounts={data.accounts} capacity={data.capacity} personal={data.salary.find((s: any) => s.user_id === data.scope.user_id)} onSaved={() => setRetry(n => n + 1)} />}
         {executive && activeView === 'dashboard' && <div className="flex gap-4 text-sm"><Link className="underline" href="/dashboard/ad-calendar">Calendar & Analytics</Link><Link className="underline" href="/dashboard/ad-quality">Ads Performance</Link></div>}
         {!executive && activeView === 'dashboard' && <section className="rounded border bg-white p-5"><h2 className="font-bold text-xl">Tomorrow&apos;s plan</h2><p className="my-2">{data.tomorrow.filter((w: any) => w.active === true).length} participating workers from verified Telegram votes.</p><p className="text-sm text-slate-600">Vote in the active-for-tomorrow poll posted by Jaucian in your mapped Telegram group. The workspace reads that poll automatically.</p><Link className="underline text-sm" href="/dashboard/workspace?view=warnings">Open poll participation and warnings</Link></section>}
         {executive && activeView === 'dashboard' && <VeoTeamsDashboard data={data} busy={busy} />}

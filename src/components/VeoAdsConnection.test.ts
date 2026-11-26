@@ -35,6 +35,16 @@ it('checks running import status hourly without frequent polling or duplicate so
  await act(async()=>{await vi.advanceTimersByTimeAsync(60000);});expect(refreshed).toHaveBeenCalledTimes(1);const calls=fetcher.mock.calls.length;
  await act(async()=>{await vi.advanceTimersByTimeAsync(30000);});expect(fetcher).toHaveBeenCalledTimes(calls);
 });
+it('lets the calendar own its hourly report timer while preserving manual source refresh',async()=>{
+ vi.useFakeTimers();vi.stubGlobal('window',Object.assign(new EventTarget(),{location:{search:'',assign:vi.fn()}}));vi.stubGlobal('document',Object.assign(new EventTarget(),{hidden:false}));
+ const refreshed=vi.fn();let synced='2026-11-26T01:00:00Z';
+ const fetcher=vi.fn(async(_url:string,options?:any)=>Response.json(options?.method==='POST'?{inventory_ads:12,accounts:2}:status({status:'connected',last_synced_at:synced})));vi.stubGlobal('fetch',fetcher);
+ await act(async()=>{view=create(createElement(Connection,{onRefreshed:refreshed,notifyAutomaticRefresh:false}));});
+ synced='2026-11-26T02:00:00Z';await act(async()=>{await vi.advanceTimersByTimeAsync(3600000);});
+ expect(fetcher).toHaveBeenCalledTimes(2);expect(refreshed).not.toHaveBeenCalled();
+ await act(async()=>{await view.root.findAllByType('button').find(node=>text(node)==='Fetch creatives, budgets and spend')!.props.onClick();});
+ expect(refreshed).toHaveBeenCalledOnce();
+});
 it('recovers a transient failed callback once and starts fetching without replaying OAuth or losing browser identity',async()=>{
  vi.stubGlobal('window',{location:{search:'?view=budget&connection_error=ADS_TOKEN_EXCHANGE_FAILED',assign:vi.fn()}});
  const fetcher=vi.fn(async(_url:string,options?:any)=>{if(options?.method==='POST')return Response.json(JSON.parse(options.body).action==='recover'?{connected:true}:{complete:true,inventory_ads:10,accounts:1});return Response.json(status({pending_authorization:true}));});vi.stubGlobal('fetch',fetcher);

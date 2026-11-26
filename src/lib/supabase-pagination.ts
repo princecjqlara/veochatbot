@@ -6,7 +6,7 @@ export const SUPABASE_IN_FILTER_BATCH_SIZE = 100;
 
 type SupabasePagedResult<T> = {
     data: T[] | null;
-    error: { message?: string } | null;
+    error: { message?: string; code?: string; status?: number; details?: string; hint?: string } | null;
 };
 
 type SupabasePagedQuery<T> = {
@@ -24,7 +24,7 @@ export async function fetchAllSupabaseRows<T>(
         const { data, error } = await query.range(offset, offset + pageSize - 1);
 
         if (error) {
-            throw new Error(error.message || 'Failed to fetch paginated rows');
+            throw Object.assign(new Error(error.message || 'Failed to fetch paginated rows'), error);
         }
 
         const pageRows = data || [];

@@ -33,6 +33,8 @@ import {
 } from '@/lib/send-errors';
 import { createRequestGate } from '@/lib/request-gate';
 import { createSearchSchedule } from '@/lib/search-schedule';
+import { startAdaptivePolling } from '@/lib/adaptive-polling';
+import { responseError } from '@/lib/retry-after';
 import { loadTagOptions } from '@/lib/load-tag-options';
 import { getSupabaseClient } from '@/lib/supabase';
 import { UTILITY_TEMPLATES, getBaseTemplateName, getMediaTemplateName } from '@/lib/facebook-templates';
@@ -399,12 +401,12 @@ export default function ContactsPage() {
         (bulkMediaEnabled && !bulkMediaUrl.trim()) ||
         (bulkDeliveryMode === 'best_time_next_day' ? !scheduledMessagesComplete : !messagePart1.trim());
     const realtimeRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-    const realtimeFallbackIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+    const realtimeFallbackStopRef = useRef<(() => void) | null>(null);
     const realtimeSubscribeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const webhookRefreshAttemptedRef = useRef<Set<string>>(new Set());
     const contactsRequestGateRef = useRef(createRequestGate());
     const contactsAbortRef = useRef<AbortController | null>(null);
-    const latestContactsFetch = useRef<() => Promise<void>>(async () => {});
+    const latestContactsFetch = useRef<(propagateError?: boolean) => Promise<void>>(async () => {});
     const searchSchedule = useRef(createSearchSchedule(''));
     const syncingRef = useRef(false);
     const activeDatePreset =
@@ -566,7 +568,7 @@ export default function ContactsPage() {
         }
     };
 
-    const fetchContacts = useCallback(async ({ silent = false }: { silent?: boolean } = {}) => {
+    const fetchContacts = useCallback(async ({ silent = false, propagateError = false }: { silent?: boolean; propagateError?: boolean } = {}) => {
         if (!selectedPageId) return;
         if (silent && syncingRef.current) return;
         if (silent && (document.hidden || contactsAbortRef.current)) return;
@@ -598,7 +600,7 @@ export default function ContactsPage() {
             const data = await res.json() as Omit<PaginatedResponse<Contact>, 'total'> & { total?: number | null };
 
             if (!res.ok) {
-                throw new Error((data as { message?: string }).message || `Failed to fetch contacts (${res.status})`);
+                throw responseError(res, (data as { message?: string; error?: string }).message || (data as { error?: string }).error || `Failed to fetch contacts (${res.status})`);
             }
 
             if (controller.signal.aborted || !contactsRequestGateRef.current.isLatest(requestToken)) {
@@ -615,6 +617,7 @@ export default function ContactsPage() {
             }
             console.error('Error fetching contacts:', error);
             setContactsError(error instanceof Error ? error.message : 'Contacts are unavailable. Refresh to retry.');
+            if (propagateError) throw error;
         } finally {
             if (contactsAbortRef.current === controller) {
                 contactsAbortRef.current = null;
@@ -622,7 +625,7 @@ export default function ContactsPage() {
             }
         }
     }, [selectedPageId, page, pageSize, search, selectedTagFilters, excludedTagFilters, dateFrom, dateTo, dateFilterMode, botFilter]);
-    latestContactsFetch.current = () => fetchContacts({ silent: true });
+    latestContactsFetch.current = (propagateError = false) => fetchContacts({ silent: true, propagateError });
     useEffect(() => {
         if (!selectedPageId) return;
         contactsRequestGateRef.current.next();contactsAbortRef.current?.abort();contactsAbortRef.current = null;
@@ -636,21 +639,18 @@ export default function ContactsPage() {
 
         const supabase = getSupabaseClient();
         const stopFallbackPolling = () => {
-            if (realtimeFallbackIntervalRef.current) {
-                clearInterval(realtimeFallbackIntervalRef.current);
-                realtimeFallbackIntervalRef.current = null;
-            }
+            realtimeFallbackStopRef.current?.();
+            realtimeFallbackStopRef.current = null;
         };
 
         const startFallbackPolling = () => {
-            if (realtimeFallbackIntervalRef.current) {
+            if (realtimeFallbackStopRef.current) {
                 return;
             }
 
-            void latestContactsFetch.current();
-            realtimeFallbackIntervalRef.current = setInterval(() => {
-                void latestContactsFetch.current();
-            }, 30000);
+            realtimeFallbackStopRef.current = startAdaptivePolling(() => latestContactsFetch.current(true), {
+                intervalMs: 30000, immediate: true
+            });
         };
 
         realtimeSubscribeTimeoutRef.current = setTimeout(() => {
@@ -706,7 +706,7 @@ export default function ContactsPage() {
                 }
             });
 
-        const onVisible = () => { if (!document.hidden) void latestContactsFetch.current(); };
+        const onVisible = () => { if (!document.hidden && !realtimeFallbackStopRef.current) void latestContactsFetch.current(); };
         document.addEventListener('visibilitychange', onVisible);
         return () => {
             document.removeEventListener('visibilitychange', onVisible);

@@ -19,7 +19,7 @@ export async function GET(request: NextRequest) {
         if (ad && !/^\d{1,100}$/.test(ad)) throw Error('Choose a creative');
         const range = adQualityRange(q), to = philippineDate(new Date(Date.parse(range.to) - 1)), from = range.from ? philippineDate(new Date(range.from)) : new Date(Date.parse(to) - 29 * 86400000).toISOString().slice(0, 10);
         if (Date.parse(to) - Date.parse(from) > 92 * 86400000) throw Error('Choose at most 93 days for creative analytics');
-        const db = getSupabaseAdmin(), result = await readVeoRpc(db, 'veo_creative_inputs', { p_actor: scope.user_id, p_page: page, p_from: from, p_to: to, p_ad: ad });
+        const db = getSupabaseAdmin(undefined, 'reports'), result = await readVeoRpc(db, 'veo_creative_inputs', { p_actor: scope.user_id, p_page: page, p_from: from, p_to: to, p_ad: ad });
         if (result.error) throw Object.assign(Error('Creative report is temporarily unavailable. Retry shortly.'), { status: result.error.code === '42501' ? 403 : 503 });
         const report: any = buildCreativeReport({ ...result.data, selected_ad: ad }); report.exact_frequency = null; report.exact_delivery = null;
         const selectedAd = report.daily_ad_id;
