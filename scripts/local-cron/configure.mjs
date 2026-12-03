@@ -3,14 +3,14 @@ import path from 'node:path';
 import { parseEnv } from 'node:util';
 import { randomBytes,randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { ROOT,CONFIG,repo,PUBLIC_ORIGIN,readJson,writeJson,loadConfig,validateConfig } from './config.mjs';
+import { ROOT,CONFIG,repo,PUBLIC_ORIGIN,readJson,writeJson,loadConfig,validateConfig,migrateOrigin } from './config.mjs';
 import { validateJobs } from './core.mjs';
 const args=process.argv.slice(2);if(args.some(arg=>!['--loopback','--enable','--disable','--relink'].includes(arg))||args.includes('--enable')&&args.includes('--disable'))throw Error('Use --loopback, --enable, --disable, or --relink');
 const jobs=validateJobs(await readJson(path.join(repo,'scripts/local-cron/jobs.json')));
 const vercel=await readJson(path.join(repo,'vercel.json'));if(vercel.crons?.length)throw Error('Remove Vercel schedules before configuring local cron');
 await fs.mkdir(ROOT,{recursive:true});if(await fs.realpath(ROOT)!==path.resolve(ROOT)||(await fs.lstat(ROOT)).isSymbolicLink())throw Error('Cron directory must be real');
 await new Promise((resolve,reject)=>{const child=spawn('icacls.exe',[path.resolve(ROOT),'/inheritance:r','/grant:r',process.env.USERNAME+':(OI)(CI)F','SYSTEM:(OI)(CI)F'],{windowsHide:true,stdio:'ignore'});child.once('error',reject);child.once('exit',code=>code===0?resolve():reject(Error('Private cron directory ACL failed')));});
-let c;try{c=await loadConfig();}catch(error){if(error.code!=='ENOENT')throw error;}
+let c;try{c=migrateOrigin(await loadConfig({allowLegacyOrigin:true}));}catch(error){if(error.code!=='ENOENT')throw error;}
 if(!c){
     const project=await readJson(path.join(repo,'.vercel/project.json')),env=parseEnv(await fs.readFile(path.join(repo,'.env.local'),'utf8'));
     c={kind:'veo-local-cron-v1',instance:randomUUID(),enabled:true,mode:'https-vercel',targetOrigin:PUBLIC_ORIGIN,publicOrigin:PUBLIC_ORIGIN,

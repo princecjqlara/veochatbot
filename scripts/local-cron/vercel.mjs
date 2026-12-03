@@ -10,7 +10,7 @@ export function cloudCronState(match){
 export async function projectStatus(project){
     const token=await credential();let until;
     for(let page=0;page<10;page++){
-        const url=new URL('https://api.vercel.com/v9/projects');url.searchParams.set('limit','100');if(until)url.searchParams.set('until',until);
+        const url=new URL('https://api.vercel.com/v9/projects');url.searchParams.set('teamId',project.orgId);url.searchParams.set('limit','100');if(until)url.searchParams.set('until',until);
         const response=await fetch(url,{headers:{authorization:'Bearer '+token},signal:AbortSignal.timeout(10000),redirect:'error'});
         if(!response.ok)throw Error('Vercel project verification unavailable ('+response.status+')');const data=await response.json();
         const match=data.projects?.find(p=>p.id===project.projectId&&p.name===project.projectName&&p.accountId===project.orgId);
@@ -20,9 +20,23 @@ export async function projectStatus(project){
 }
 export async function preflight(c){
     if(c.mode==='loopback')return {ready:true,reason:'local_production_target'};
+    if(c.publicOrigin!==PUBLIC_ORIGIN||c.targetOrigin!==PUBLIC_ORIGIN)throw Error('Unexpected remote cron origin');
     const response=await fetch(PUBLIC_ORIGIN+'/api/auth/providers',{signal:AbortSignal.timeout(10000),redirect:'manual'});await response.body?.cancel();
-    if(!response.ok)return {ready:false,reason:response.headers.get('x-vercel-error')||'WEBSITE_UNAVAILABLE',httpStatus:response.status};
+    if(!response.ok)return {ready:false,reason:response.headers.get('x-vercel-error')||'AUTH_ENDPOINT_UNAVAILABLE',httpStatus:response.status};
     const cloud=await projectStatus(c.project);
+    if(!await verifyDomain(c.project,PUBLIC_ORIGIN))return {ready:false,reason:'PROJECT_DOMAIN_MISMATCH'};
     if(cloud.cloudEnabled)return {ready:false,reason:'VERCEL_CRONS_STILL_ENABLED',cloudSchedules:cloud.definitions.length};
     return {ready:true,reason:'external_scheduler_verified',cloudSchedules:0};
+}
+export async function verifyDomain(project,origin){
+    const token=await credential();let until;
+    for(let page=0;page<10;page++){
+        const url=new URL('https://api.vercel.com/v9/projects/'+encodeURIComponent(project.projectId)+'/domains');
+        url.searchParams.set('teamId',project.orgId);url.searchParams.set('limit','100');if(until)url.searchParams.set('until',String(until));
+        const response=await fetch(url,{headers:{authorization:'Bearer '+token},signal:AbortSignal.timeout(10000),redirect:'error'});
+        if(!response.ok)throw Error('Vercel project domain verification unavailable ('+response.status+')');
+        const data=await response.json();
+        if(data.domains?.some(domain=>domain.name===new URL(origin).hostname&&!domain.redirect&&!domain.gitBranch&&!domain.customEnvironmentId))return true;
+        if(!data.domains?.length||!data.pagination?.next||data.pagination.next===until)break;until=data.pagination.next;
+    }return false;
 }

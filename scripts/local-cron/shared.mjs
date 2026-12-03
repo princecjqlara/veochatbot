@@ -2,7 +2,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID,timingSafeEqual } from 'node:crypto';
 export const repo=path.resolve(import.meta.dirname,'../..');
-export const PUBLIC_ORIGIN='https://veochatbot.vercel.app';
+export const PUBLIC_ORIGIN='https://veosystem.vercel.app';
+export const LEGACY_ORIGIN='https://veochatbot.vercel.app';
 export async function readJson(file){return JSON.parse((await fs.readFile(file,'utf8')).replace(/^\uFEFF/,''));}
 export async function writeJson(file,value){
     await fs.mkdir(path.dirname(file),{recursive:true});const temporary=file+'.'+randomUUID()+'.tmp';
