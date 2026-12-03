@@ -37,6 +37,7 @@ import { startAdaptivePolling } from '@/lib/adaptive-polling';
 import { responseError } from '@/lib/retry-after';
 import { loadTagOptions } from '@/lib/load-tag-options';
 import { getSupabaseClient } from '@/lib/supabase';
+import { subscribeLocalContactUpdates } from '@/lib/local-contact-events';
 import { UTILITY_TEMPLATES, getBaseTemplateName, getMediaTemplateName } from '@/lib/facebook-templates';
 import type { TemplateMediaType } from '@/lib/facebook-templates';
 import { runContactSyncToCompletion } from '@/lib/contact-sync-client';
@@ -637,6 +638,9 @@ export default function ContactsPage() {
     useEffect(() => {
         if (!selectedPageId) return;
 
+        if (process.env.NEXT_PUBLIC_VEO_LOCAL_TEST === 'true' || process.env.NEXT_PUBLIC_VEO_LOCAL_BACKEND === 'true') {
+            return subscribeLocalContactUpdates(selectedPageId, () => void latestContactsFetch.current());
+        }
         const supabase = getSupabaseClient();
         const stopFallbackPolling = () => {
             realtimeFallbackStopRef.current?.();

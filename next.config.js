@@ -17,6 +17,7 @@ if (!process.env.NEXTAUTH_URL_INTERNAL?.trim()) {
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  ...(process.env.VEO_LOCAL_BACKEND === 'true' ? { distDir: '.next-laptop-production', typescript: { tsconfigPath: 'tsconfig.laptop-production.json' }, experimental: { cpus: 2, workerThreads: false } } : {}),
   // Configure for ngrok
   async headers() {
     return [

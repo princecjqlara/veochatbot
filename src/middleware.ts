@@ -1,9 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getToken } from 'next-auth/jwt';
+import { localBackendFetch } from './lib/local-backend-fetch';
 
 // Service-role-backed legacy endpoints pass this boundary as well as their own checks.
 export async function middleware(request: NextRequest) {
     const path = request.nextUrl.pathname;
+    if (process.env.VEO_LOCAL_BACKEND === 'true') {
+        if (path.startsWith('/api/local-test/') || path === '/local-test') return NextResponse.json({ error:'Unavailable' }, { status:404 });
+        if (path.startsWith('/api/local-backend/')) return NextResponse.next(); // Routes verify the signed capability or current session.
+    }
     if (process.env.VEO_DATABASE_RECOVERY_MODE === 'true') {
         const safeAuth = ['/api/auth/providers', '/api/auth/csrf', '/api/auth/signout'].includes(path);
         // Verification is read-free; event ingestion writes to the same database
@@ -47,7 +52,8 @@ export async function middleware(request: NextRequest) {
         const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL, key = process.env.SUPABASE_SERVICE_ROLE_KEY;
         const headers = { apikey: key!, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' };
         const read = async (fn: string, args: any) => {
-            const r = await fetch(`${url}/rest/v1/rpc/${fn}`, { method: 'POST', headers, body: JSON.stringify(args), cache: 'no-store', signal });
+            const fetcher = process.env.VEO_LOCAL_TEST === 'true' || process.env.VEO_LOCAL_BACKEND === 'true' ? localBackendFetch : fetch;
+            const r = await fetcher(`${url}/rest/v1/rpc/${fn}`, { method: 'POST', headers, body: JSON.stringify(args), cache: 'no-store', signal });
             if (!r.ok) throw new Error('Authorization unavailable');
             return r.json();
         };

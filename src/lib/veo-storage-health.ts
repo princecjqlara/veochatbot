@@ -18,6 +18,11 @@ export function parseStorageMetrics(source: string) {
 }
 
 export async function readStorageMetrics() {
+    if (process.env.VEO_LOCAL_BACKEND === 'true') {
+        const response = await fetch('http://127.0.0.1:54342/metrics', { headers: { 'x-pilot-control':process.env.VEO_LOCAL_CONTROL_SECRET || '' }, cache:'no-store', signal:AbortSignal.timeout(8000) });
+        if (!response.ok) throw Error('Local database monitoring is unavailable');
+        return response.json();
+    }
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL, key = process.env.SUPABASE_SERVICE_ROLE_KEY;
     if (!url || !key) throw Error('Database monitoring is not configured');assertVeoDatabaseUrl(url);
     const response = await fetch(new URL('/customer/v1/privileged/metrics', url), { headers: { Authorization: 'Basic ' + Buffer.from('service_role:' + key).toString('base64') }, cache: 'no-store', signal: AbortSignal.timeout(8000) });
@@ -55,7 +60,9 @@ export async function requireCapacityForMaintenance(db: any) {
  */
 export async function requireStorageForBulkImport(db: any) {
     const state = await requireStorageForOptionalWork(db);
-    if (!Number.isSafeInteger(state.database_bytes) || state.database_bytes <= 0 || state.database_bytes >= 350_000_000) {
+    const limit = state.backend === 'local' && Number.isSafeInteger(state.database_budget_bytes) && state.database_budget_bytes > 0
+        ? Math.floor(state.database_budget_bytes * 0.8) : 350_000_000;
+    if (!Number.isSafeInteger(state.database_bytes) || state.database_bytes <= 0 || state.database_bytes >= limit) {
         throw Object.assign(Error('Historical imports are paused to reserve storage for live clients and receipts. Check Collection health or increase database capacity.'), {
             status: 503, code: 'STORAGE_ATTENTION'
         });

@@ -2,6 +2,7 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import {assertVeoDatabaseUrl} from './veo-database-scope';
 import { supabaseFetch } from './supabase-fetch';
 import { createSupabaseAvailabilityGate } from './supabase-availability';
+import { createLocalBrowserClient, createLocalServerClient, localBrowserEnabled, localServerEnabled } from './local-backend';
 
 function getSupabaseUrl() {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? process.env.SUPABASE_URL;
@@ -58,12 +59,14 @@ const serverFetches = { default: adminFetch, access: accessFetch, interactive: i
 
 export function getSupabaseClient(): GenericSupabaseClient {
     if (!supabaseBrowserClient) {
+        if (localBrowserEnabled()) return supabaseBrowserClient = createLocalBrowserClient();
         supabaseBrowserClient = createClient(getSupabaseUrl(), getSupabaseAnonKey(), { global: { fetch: supabaseFetch } });
     }
     return supabaseBrowserClient;
 }
 
 export function getSupabaseAdmin(signal?: AbortSignal, purpose: Purpose = 'default'): GenericSupabaseClient {
+    if (localServerEnabled()) return createLocalServerClient(signal);
     const existing = serverClients[purpose];
     if (existing && !signal) return existing;
     const fetcher = serverFetches[purpose];

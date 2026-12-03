@@ -1,0 +1,66 @@
+# VEO database and backend on this laptop
+
+The public address remains **https://veosystem.vercel.app**. The application, PostgreSQL, private PostgREST, private files and realtime service are prepared on this Windows laptop under **D:\VEO-Production**. The isolated pilot under D:\VEO-Local-Test is separate and is stopped.
+
+## Verified local migration
+
+On December 3, 2026:
+
+- Installed PostgreSQL 17.12 from the official Windows binary archive and verified its published SHA-256. The local pgvector 0.8.2 extension passes its vector operation check. PostgREST is 16.6.
+- Captured a consistent VEO source dump of 104,511,923 bytes. The source database was not changed by the dump. Its existing health monitor was invoked once to refresh real capacity measurements.
+- Restored and reconciled all **189 tables and 1,011,599 records**, including ten sequence positions. Per-table row counts and order-independent SHA-256 checksums match the source dump before local runtime adaptations.
+- Copied all **264 private objects**, totaling **15,113,945 bytes**, checked their sizes, versions and hashes, and created an additional local copy. All 104 committed event archives restore from both copies and contain 14,723 records.
+- Built the application successfully with a separate .next-laptop-production output directory. A scan of all 68 public artifacts found no private credentials.
+- Passed the local acceptance checks for original Owner identity and permissions, all 15 Pages, anonymous/unknown-account rejection, transaction rollback, webhook verification and signed empty delivery, receipt review reads, original signed photo retrieval, invalid/private file denial, two authenticated live streams, local storage health and disabled pilot routes.
+- Passed 67 focused adapter, storage, scheduler, gateway and outbound-guard regression tests. A clean staged checkout also passed TypeScript checks.
+- Restarted the local service and repeated application acceptance; all 59 original accounts, 15 Pages and 264 file records remained present.
+
+Private evidence is under D:\VEO-Production\evidence. The current runtime is in **migration** phase and has no application scheduler. External integrations are blocked in its Node processes. The live Vercel website continues using its existing backend until cutover; the local database is a verified snapshot, not a continuously synchronized replica.
+
+## Runtime
+
+| Component | Loopback address |
+| --- | --- |
+| Application | http://127.0.0.1:3220 |
+| Protected tunnel gateway | http://127.0.0.1:3221 |
+| PostgreSQL | 127.0.0.1:55450 |
+| Private PostgREST | http://127.0.0.1:54341 |
+| Private file/realtime service | http://127.0.0.1:54342 |
+
+Run these from the maintained repository:
+
+~~~powershell
+node scripts/laptop-production/control.mjs status
+node scripts/laptop-production/control.mjs stop
+node scripts/laptop-production/control.mjs start
+node scripts/laptop-production/acceptance.mjs
+node scripts/laptop-production/restart-test.mjs
+~~~
+
+Acceptance and restart rehearsals are restricted to migration phase. They do not send customer events. The original account hashes and signing secrets are retained. No pilot demo accounts are promoted.
+
+Only the Next.js application is a gateway upstream. The gateway requires a private origin key, fixes the public host, preserves cookies and raw webhook bytes, blocks cron/pilot routes, bounds uploads at 64 MiB, and streams responses with a 110-second lifetime. PostgreSQL, PostgREST and service control ports remain private. Public file routes accept only signed read/upload capabilities; no browser receives database administrator access.
+
+The production adapter uses a separate short-lived service JWT and database instance marker. It refuses hosted-database fallback. In migration phase it also blocks external Facebook, Telegram and model requests. Production mode permits integrations but still blocks connections to the former hosted database.
+
+Database health uses measured local disk, memory and CPU. The local database budget is 100 GiB with 10 GiB disk reserve, independent of the former provider's 500 MB application budget. It remains bounded by real hardware capacity. Local maintenance updates monitoring without deleting completed event payloads or business data. Archive movement remains disabled during migration.
+
+## Public connection and final cutover
+
+Vercel needs a stable, reachable HTTPS origin to forward traffic to this laptop. The vercel.app hostname stays unchanged. The origin hostname is only the connection behind Vercel.
+
+The existing ngrok endpoint can establish that connection, but its free plan has request and transfer allowances. Cloudflare Tunnel is another option and requires a domain in a Cloudflare account for a stable public hostname. A free domain delegated to Cloudflare can serve as the origin name. Self-hosted frp/rathole remove a tunnel provider's metering but require a reachable server with a public IP. No repository removes Vercel's quotas while requests still pass through Vercel.
+
+The read-only router discovery found no UPnP public IPv4 configuration. This does not establish that direct access is impossible; router/ISP configuration still needs verification. No router mappings or firewall rules were changed.
+
+Before switching:
+
+1. Establish the chosen stable HTTPS connection to the protected gateway and test Vercel forwarding, cookies, signed uploads, webhook bytes and reconnecting streams with the real application.
+2. Freeze source writers and its worker owner for a final consistent database/file capture. Restore that fresh snapshot into a separate local target and reconcile it again. The old source stays intact. The present snapshot must not be used as if it contains writes received after capture.
+3. Complete a backup restore rehearsal and arrange an off-device backup destination. The additional copy on the same laptop is not protection against disk failure.
+4. Verify the local backend through the unchanged public address, then enable exactly one worker owner against loopback and install the production supervisor task. The task is prepared but installation refuses an unaccepted migration runtime. Current-user tasks require Windows sign-in; unattended service startup across sign-out requires a separately configured Windows service.
+5. Keep the laptop awake and online while serving. Test recovery from process and network failures. After local writes begin, restoring the old backend requires reconciliation rather than a blind routing rollback.
+
+No public database switch has been made by these preparation commands. Tokko remains out of scope.
+
+References: [PostgreSQL Windows binaries](https://www.enterprisedb.com/download-postgresql-binaries), [cloudflared](https://github.com/cloudflare/cloudflared), [Cloudflare Tunnel setup](https://developers.cloudflare.com/tunnel/get-started/), [frp](https://github.com/fatedier/frp), [rathole](https://github.com/rathole-org/rathole), [Vercel Hobby usage](https://vercel.com/docs/plans/hobby), [ngrok free limits](https://ngrok.com/docs/pricing-limits/free-plan-limits).
