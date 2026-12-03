@@ -6,7 +6,7 @@ const { encode } = createRequire(import.meta.url)('next-auth/jwt');
 const receipt = JSON.parse(fs.readFileSync('.vercel/workspace-launch-receipt.json', 'utf8'));
 const db = new pg.Client({ connectionString: process.env.DATABASE_POOLER_URL_5432 || process.env.DATABASE_URL,
     ssl: { rejectUnauthorized: false }, connectionTimeoutMillis: 15000, query_timeout: 30000 });
-const origin = 'https://veochatbot.vercel.app', bot = 'https://jaucianassitant.vercel.app';
+const origin = 'https://veosystem.vercel.app', bot = 'https://jaucianassitant.vercel.app';
 async function read(url, headers = {}) {
     return fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(60000) });
 }

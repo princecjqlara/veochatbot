@@ -6,7 +6,7 @@ const receipt = JSON.parse(fs.readFileSync('.vercel/workspace-launch-receipt.jso
 const token = await encode({ secret: process.env.NEXTAUTH_SECRET, maxAge: 300, token: { id: receipt.owner } });
 const headers = { Cookie: `__Secure-next-auth.session-token=${token}; next-auth.session-token=${token}` };
 const month = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 7), page = receipt.pages[0].id;
-const origin = 'https://veochatbot.vercel.app';
+const origin = 'https://veosystem.vercel.app';
 const checks = [
     ['calendar', `/api/ad-calendar?month=${month}&pageId=${page}`],
     ['ads_performance', `/api/ad-quality/performance?range=7&pageId=${page}`],

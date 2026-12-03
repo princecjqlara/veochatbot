@@ -22,7 +22,7 @@ try {
   if (!cookies.has(membership.user_id)) cookies.set(membership.user_id, await encode({ token: { id: membership.user_id, name: 'Calendar data verification' }, secret: process.env.NEXTAUTH_SECRET, maxAge: 3600 }));
   for (const month of [priorMonth, currentMonth]) {
    const [year, number] = month.split('-').map(Number), from = new Date(Date.UTC(year, number - 1, 1) - 8 * 3600000).toISOString(), to = new Date(Date.UTC(year, number, 1) - 8 * 3600000).toISOString();
-   const response = await fetch('https://veochatbot.vercel.app/api/ad-calendar?' + new URLSearchParams({ month, pageId: membership.page_id }), { headers: { Cookie: '__Secure-next-auth.session-token=' + cookies.get(membership.user_id) }, signal: AbortSignal.timeout(95000) });
+   const response = await fetch('https://veosystem.vercel.app/api/ad-calendar?' + new URLSearchParams({ month, pageId: membership.page_id }), { headers: { Cookie: '__Secure-next-auth.session-token=' + cookies.get(membership.user_id) }, signal: AbortSignal.timeout(95000) });
    const body = await response.json(); assert.equal(response.status, 200, body.error || 'Calendar is unavailable');
    assert(Number.isFinite(Date.parse(body.outcome_as_of)), 'Calendar outcome cutoff is missing');
    const expected = (await db.query(`SELECT count(*)::int AS inquiries FROM contacts c

@@ -10,7 +10,7 @@ import { containsCommercialVideoForm } from '../src/lib/chatbot-intake.ts';
 import { renderCommercialVideoProcess } from '../src/lib/chatbot-message-renderer.ts';
 const { encode } = createRequire(import.meta.url)('next-auth/jwt');
 const originIndex = process.argv.indexOf('--origin');
-const origin = originIndex >= 0 ? process.argv[originIndex + 1] : 'https://veochatbot.vercel.app';
+const origin = originIndex >= 0 ? process.argv[originIndex + 1] : 'https://veosystem.vercel.app';
 const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
 const checked = result => { if (result.error) throw new Error(result.error.message); return result.data; };
 const page = checked(await db.from('pages').select('id,name').eq('name', 'Commercial sa Negosyo Media').single());

@@ -8,7 +8,7 @@ import path from 'node:path';
 import pg from 'pg';
 import { encode } from 'next-auth/jwt';
 
-const origin = 'https://veochatbot.vercel.app';
+const origin = 'https://veosystem.vercel.app';
 const db = new pg.Client({ connectionString: process.env.DATABASE_POOLER_URL_6543 || process.env.DATABASE_URL,
     ssl: { rejectUnauthorized: false }, connectionTimeoutMillis: 15000, query_timeout: 30000 });
 await db.connect();
@@ -16,7 +16,7 @@ try {
     const expectedCommit = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8', windowsHide: true }).trim();
     const project = JSON.parse(await readFile(new URL('../.vercel/project.json', import.meta.url), 'utf8'));
     const auth = JSON.parse(await readFile(path.join(process.env.APPDATA, 'com.vercel.cli', 'Data', 'auth.json'), 'utf8'));
-    const deploymentResponse = await fetch('https://api.vercel.com/v13/deployments/veochatbot.vercel.app?teamId=' + project.orgId,
+    const deploymentResponse = await fetch('https://api.vercel.com/v13/deployments/veosystem.vercel.app?teamId=' + project.orgId,
         { headers: { Authorization: 'Bearer ' + auth.token }, signal: AbortSignal.timeout(20000) });
     const deployment = await deploymentResponse.json();
     assert.equal(deploymentResponse.status, 200);

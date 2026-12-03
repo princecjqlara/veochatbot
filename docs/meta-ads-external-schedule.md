@@ -1,10 +1,10 @@
 # Hourly Meta Ads fetch
 
-`/api/cron/follow-up-automations` is the existing integration route for cron-job.org and also triggers Meta Ads fetching. The existing external job must be enabled and authenticate successfully against this route. No additional job or Vercel Ads schedule is required. The application cannot infer that the external job is healthy merely because its route is deployed.
+The production scheduler now runs on the laptop through [local cron](local-cron.md). It calls `https://veosystem.vercel.app/api/cron/meta-ads-sync` on the schedule in `scripts/local-cron/jobs.json`. Vercel cron definitions remain empty.
 
-The existing route must receive:
+`/api/cron/follow-up-automations` remains a compatibility route for older cron-job.org installations and also triggers Meta Ads fetching. Use one scheduler owner. An older external installation, if retained instead of local cron, must receive:
 
-- URL: `https://veochatbot.vercel.app/api/cron/follow-up-automations`
+- URL: `https://veosystem.vercel.app/api/cron/follow-up-automations`
 - Method: GET
 - Schedule: keep its current recurring cadence
 - Request header: `Authorization: Bearer <production CRON_SECRET>`

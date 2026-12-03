@@ -16,7 +16,7 @@ const members = checked(await db.from('user_pages').select('user_id').eq('page_i
 assert.ok(members[0]?.user_id, 'An existing authorized Page member is required');
 const token = await encode({ secret: process.env.NEXTAUTH_SECRET,
     token: { id: members[0].user_id, name: 'Release verification' }, maxAge: 300 });
-const endpoint = `https://veochatbot.vercel.app/api/pages/${page.id}/chatbot`;
+const endpoint = `https://veosystem.vercel.app/api/pages/${page.id}/chatbot`;
 const headers = { Cookie: `__Secure-next-auth.session-token=${token}`, 'Content-Type': 'application/json' };
 const configResponse = await fetch(endpoint, { headers, signal: AbortSignal.timeout(15000) });
 assert.equal(configResponse.status, 200);

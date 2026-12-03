@@ -30,7 +30,7 @@ try {
     const middle = new Date((Date.parse(refresh.from) + Date.parse(refresh.to)) / 2).toISOString().slice(0, 7);
     for (const month of [...new Set([refresh.from.slice(0, 7), middle, refresh.to.slice(0, 7)])]) {
         const day = month === today.slice(0, 7) ? today : month + '-09';
-        const start = Date.now(), response = await fetch('https://veochatbot.vercel.app/api/workspace/calendar?' + new URLSearchParams({ month, day }), {
+        const start = Date.now(), response = await fetch('https://veosystem.vercel.app/api/workspace/calendar?' + new URLSearchParams({ month, day }), {
             headers: { Cookie: '__Secure-next-auth.session-token=' + token }, signal: AbortSignal.timeout(115000) });
         const body = await response.json(); assert.equal(response.status, 200, body.error); assert.equal(body.pages.length, result.pages);
         const expected = (await db.query(`SELECT spend_date::text,currency,sum(amount_minor)::text AS amount_minor FROM veo_ad_spend_coverage

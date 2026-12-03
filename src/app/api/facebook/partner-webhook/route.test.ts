@@ -17,6 +17,7 @@ function request(payload: unknown, secret = 'partner-secret') {
 describe('Partner Page webhook routing', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        vi.stubEnv('VEO_WORKSPACE_ENABLED', 'false');
         vi.stubEnv('FACEBOOK_PARTNER_APP_SECRET', 'partner-secret');
         vi.stubEnv('FACEBOOK_APP_SECRET', 'primary-secret');
         vi.stubEnv('FACEBOOK_PARTNER_LEGACY_WEBHOOK_URL', 'https://legacy.example/api/facebook/webhook');
@@ -84,17 +85,45 @@ describe('Partner Page webhook routing', () => {
     });
     it('fails closed if configuration is missing', async () => {
         vi.stubEnv('FACEBOOK_PARTNER_APP_SECRET', '');
-        expect((await POST(request({ object: 'page', entry: [] }))).status).toBe(503);
+        expect((await POST(request({ object: 'page', entry: [{ id: 'other-page' }] }))).status).toBe(503);
         expect(mocks.processWebhook).not.toHaveBeenCalled();
     });
     it('rejects malformed payloads and callback loops', async () => {
         expect((await POST(request({ object: 'page', entry: [null] }))).status).toBe(400);
         vi.stubEnv('FACEBOOK_PARTNER_LEGACY_WEBHOOK_URL', 'https://bot.example/api/facebook/partner-webhook');
-        expect((await POST(request({ object: 'page', entry: [] }))).status).toBe(503);
+        expect((await POST(request({ object: 'page', entry: [{ id: 'other-page' }] }))).status).toBe(503);
     });
     it('accepts an empty signed health check without touching customer records', async () => {
         expect((await POST(request({ object: 'page', entry: [] }))).status).toBe(200);
         expect(mocks.processWebhook).not.toHaveBeenCalled();
+        expect(fetch).not.toHaveBeenCalled();
+    });
+    it('preserves selected-Page ingestion and unselected legacy routing in workspace mode', async () => {
+        vi.stubEnv('VEO_WORKSPACE_ENABLED', 'true');
+        const response = await POST(request({ object: 'page', entry: [{ id: 'bot-page' }, { id: 'other-page' }] }));
+        expect(response.status).toBe(200);
+        expect(mocks.processWebhook).toHaveBeenCalledOnce();
+        expect(fetch).toHaveBeenCalledOnce();
+        expect(JSON.parse(await mocks.processWebhook.mock.calls[0][0].text()).entry).toEqual([{ id: 'bot-page' }]);
+        expect(JSON.parse(vi.mocked(fetch).mock.calls[0][1]!.body as string).entry).toEqual([{ id: 'other-page' }]);
+    });
+    it('does not acknowledge failed workspace persistence or accept an unsigned old-app delivery', async () => {
+        vi.stubEnv('VEO_WORKSPACE_ENABLED', 'true');
+        expect((await POST(request({ object: 'page', entry: [] }, 'wrong-secret'))).status).toBe(401);
+        mocks.processWebhook.mockResolvedValue(new Response('{}', { status: 503 }));
+        expect((await POST(request({ object: 'page', entry: [{ id: 'bot-page' }] }))).status).toBe(503);
+    });
+    it('accepts a selected Page without requiring an unrelated legacy backend', async () => {
+        vi.stubEnv('VEO_WORKSPACE_ENABLED', 'true');
+        vi.stubEnv('FACEBOOK_PARTNER_LEGACY_WEBHOOK_URL', '');
+        expect((await POST(request({ object: 'page', entry: [{ id: 'bot-page' }] }))).status).toBe(200);
+        expect(mocks.processWebhook).toHaveBeenCalledOnce();
+        expect(fetch).not.toHaveBeenCalled();
+        expect((await POST(request({ object: 'page', entry: [{ id: 'other-page' }] }))).status).toBe(503);
+    });
+    it('rejects a legacy destination that points back into the same primary application', async () => {
+        vi.stubEnv('FACEBOOK_PARTNER_LEGACY_WEBHOOK_URL', 'https://bot.example/api/facebook/webhook');
+        expect((await POST(request({ object: 'page', entry: [{ id: 'other-page' }] }))).status).toBe(503);
         expect(fetch).not.toHaveBeenCalled();
     });
 });

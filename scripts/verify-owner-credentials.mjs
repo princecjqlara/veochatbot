@@ -8,7 +8,7 @@ const jar = new Map();
 process.stdout.write('READY_FOR_OWNER_CREDENTIALS\n');
 try {
     const credentials = JSON.parse(await new Promise(resolve => input.once('line', resolve))); input.close();
-    const origin = process.env.VEO_VERIFY_ORIGIN || 'https://veochatbot.vercel.app';
+    const origin = process.env.VEO_VERIFY_ORIGIN || 'https://veosystem.vercel.app';
     const receive = async (path, options = {}) => {
         const response = await fetch(new URL(path, origin), { ...options, redirect: 'manual', signal: AbortSignal.timeout(30000),
             headers: { ...options.headers, Cookie: [...jar].map(([k,v]) => `${k}=${v}`).join('; ') } });

@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 const { encode } = createRequire(import.meta.url)('next-auth/jwt');
-const base = process.argv.find(value => value.startsWith('--base='))?.slice(7) || 'https://veochatbot.vercel.app';
+const base = process.argv.find(value => value.startsWith('--base='))?.slice(7) || 'https://veosystem.vercel.app';
 const contactId = process.argv.find(value => value.startsWith('--contact='))?.slice(10) || null;
 const db = new pg.Client({ connectionString: process.env.DATABASE_POOLER_URL_5432 || process.env.DATABASE_URL,
     ssl: { rejectUnauthorized: false }, connectionTimeoutMillis: 15000 });

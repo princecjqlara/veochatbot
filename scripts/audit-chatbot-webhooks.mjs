@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import pg from 'pg';
 const { parse } = createRequire(new URL('../../package.json', import.meta.url))('dotenv');
 const local = parse(await readFile(new URL('../.env.local', import.meta.url), 'utf8'));
-const project = 'prj_nJDRdVj2Zm0WTLLo0xrNCHb5vsKB', team = 'team_6Ch2MHn0FBCPlVSDr5V9bsM6';
+const { projectId: project, orgId: team } = JSON.parse(await readFile(new URL('../.vercel/project.json', import.meta.url), 'utf8'));
 const auth = JSON.parse(await readFile(path.join(process.env.APPDATA, 'com.vercel.cli/Data/auth.json'), 'utf8'));
 const envResponse = await fetch(`https://api.vercel.com/v10/projects/${project}/env?decrypt=true&teamId=${team}`, { headers: { Authorization: `Bearer ${auth.token}` } });
 const envBody = await envResponse.json();
@@ -30,7 +30,7 @@ for (const [id,secret,expectedPath] of [[primary,process.env.FACEBOOK_CLIENT_SEC
     const body = await response.json();
     if(!response.ok || body.error) throw new Error(body.error?.message || 'App callback read failed');
     const subscription = body.data?.find(item=>item.object==='page');
-    if(!subscription?.active || subscription.callback_url!==`https://veochatbot.vercel.app${expectedPath}`) throw new Error(`App ${id} has an unexpected Page callback`);
+    if(!subscription?.active || subscription.callback_url!==`https://veosystem.vercel.app${expectedPath}`) throw new Error(`App ${id} has an unexpected Page callback`);
     callbacks.push({app:id,active:subscription.active,url:subscription.callback_url});
 }
 const db = new pg.Client({ connectionString: process.env.DATABASE_POOLER_URL_5432 || process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } });
@@ -68,7 +68,7 @@ try {
                     // Sensitive production values cannot be read back. Probe
                     // actual routing with a signed entry containing NO events.
                     const payload = JSON.stringify({ object: 'page', entry: [{ id: page.fb_page_id, messaging: [] }] });
-                    const probe = await fetch('https://veochatbot.vercel.app/api/facebook/partner-webhook', { method: 'POST', body: payload,
+                    const probe = await fetch('https://veosystem.vercel.app/api/facebook/partner-webhook', { method: 'POST', body: payload,
                         headers: { 'Content-Type': 'application/json', 'X-Hub-Signature-256': 'sha256=' + createHmac('sha256', local.FACEBOOK_PARTNER_APP_SECRET).update(payload).digest('hex') },
                         signal: AbortSignal.timeout(30000) });
                     const result = await probe.json();

@@ -14,7 +14,7 @@ const db = new pg.Client({ connectionString: process.env.DATABASE_POOLER_URL_543
 try {
  // Queue retrieval is part of bot health even when the delivery outbox is empty.
  // A healthy scheduler alone does not prove that VEO can return client offers.
- const pending = await fetch('https://veochatbot.vercel.app/api/workspace/handoff', {
+ const pending = await fetch('https://veosystem.vercel.app/api/workspace/handoff', {
   method: 'POST', headers: { Authorization: 'Bearer ' + auth.VEO_JAUCIAN_SECRET, 'Content-Type': 'application/json' },
   body: JSON.stringify({ resource: 'intake', tenant_id: tenant, action: 'pending', data: {} }), signal: AbortSignal.timeout(18000)
  });

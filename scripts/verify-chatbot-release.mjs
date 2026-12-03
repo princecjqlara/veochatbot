@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-const origin = 'https://veochatbot.vercel.app';
+const origin = 'https://veosystem.vercel.app';
 const verificationUrl = new URL('/api/facebook/webhook', origin);
 verificationUrl.searchParams.set('hub.mode', 'subscribe');
 verificationUrl.searchParams.set('hub.verify_token', process.env.FACEBOOK_WEBHOOK_VERIFY_TOKEN);

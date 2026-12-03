@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import pg from 'pg';
 const require=createRequire(import.meta.url),{parse}=require('../../node_modules/dotenv'),{encode}=require('next-auth/jwt');
-const env=parse(fs.readFileSync(new URL('../.env.local',import.meta.url))),base='https://veochatbot.vercel.app';
+const env=parse(fs.readFileSync(new URL('../.env.local',import.meta.url))),base='https://veosystem.vercel.app';
 const fbIds=['656646850875530','717828411409985','725843003947429','619355471260631','781078668411527'];
 const db=new pg.Client({connectionString:env.DATABASE_POOLER_URL_5432||env.DATABASE_URL,ssl:{rejectUnauthorized:false},connectionTimeoutMillis:15000});
 const receipt={at:new Date().toISOString(),production:base,pages:[],checks:[],customer_messages_sent:0,customer_bot_permissions_changed:0,model_retrained:false};

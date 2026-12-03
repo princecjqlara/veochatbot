@@ -5,7 +5,7 @@ import {createRequire} from 'node:module';
 import {randomUUID} from 'node:crypto';
 import pg from 'pg';
 const require=createRequire(import.meta.url),{parse}=require('../../node_modules/dotenv'),{encode}=require('next-auth/jwt');
-const env=parse(fs.readFileSync(new URL('../.env.local',import.meta.url))),base='https://veochatbot.vercel.app';
+const env=parse(fs.readFileSync(new URL('../.env.local',import.meta.url))),base='https://veosystem.vercel.app';
 const fbIds=['656646850875530','717828411409985','725843003947429','619355471260631','781078668411527'];
 const releasedVersion=JSON.parse(fs.readFileSync(new URL('../src/lib/conversion-runtime/model-v2.json',import.meta.url))).version,allowedVersions=new Set(['eddb1b3d6b59c75e',releasedVersion]);
 const db=new pg.Client({connectionString:env.DATABASE_POOLER_URL_5432||env.DATABASE_URL,ssl:{rejectUnauthorized:false},connectionTimeoutMillis:15000});

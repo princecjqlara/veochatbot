@@ -1,0 +1,44 @@
+# Production domain configuration
+
+The production origin is **https://veosystem.vercel.app**. The local `.vercel/project.json` must link to the project that owns this verified production domain. Project names can differ from the public hostname.
+
+The production environment uses:
+
+```text
+NEXTAUTH_URL=https://veosystem.vercel.app
+PUBLIC_APP_URL=https://veosystem.vercel.app
+FACEBOOK_WEBHOOK_URL=https://veosystem.vercel.app/api/facebook/webhook
+```
+
+Retain the existing authentication, Facebook app, webhook verification, cron, database and integration credentials. Local development can continue using `NEXTAUTH_URL=http://localhost:3000`.
+
+## Facebook callbacks
+
+| App | Object | Production callback |
+| --- | --- | --- |
+| VEO primary app | page, ad_account, permissions | `https://veosystem.vercel.app/api/facebook/webhook` |
+| Retained partner app | page | `https://veosystem.vercel.app/api/facebook/partner-webhook` |
+
+The partner route verifies its own app's signature and routes only the existing Page allowlist to VEO. An unrelated Page requires its explicitly configured legacy destination. Existing subscription fields and API versions are retained; subscriptions belonging to other domains are preserved.
+
+Inspect the concrete callback changes with:
+
+```powershell
+node scripts/migrate-production-webhooks.mjs
+```
+
+After deploying the matching environment and webhook routes, apply them with:
+
+```powershell
+node scripts/migrate-production-webhooks.mjs --apply
+```
+
+The script verifies project ownership, performs the Meta verification handshake, checks a signed empty delivery through both routes, and confirms invalid signatures are rejected before changing callbacks. It saves a callback backup under `.vercel` and verifies the saved fields and versions after the update. The checks contain no customer message events.
+
+In Meta's Facebook Login settings, the primary app's Valid OAuth Redirect URIs must include `https://veosystem.vercel.app/api/auth/callback/facebook`. This dashboard setting is separate from the webhook subscription. The primary app's App Domains must also include `veosystem.vercel.app`.
+
+## Local scheduler
+
+Follow [local cron setup](local-cron.md) to relink and restart the laptop scheduler. It checks the production domain and confirms that Vercel cron definitions are removed before admitting jobs.
+
+Scheduling on the laptop still invokes Vercel functions until the separate production backend migration is accepted. The isolated database pilot does not serve this public domain.

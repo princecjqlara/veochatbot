@@ -7,7 +7,7 @@ import { COMMERCIAL_VIDEO_FIELDS, COMMERCIAL_VIDEO_REQUIRED_DETAILS, containsCom
 import { COMMERCIAL_FORM_PAYLOAD } from '../src/lib/chatbot-interactions.ts';
 import { buildChatbotTestMessages, getChatbotTestHistory } from '../src/lib/chatbot-test-preview.ts';
 const { encode } = createRequire(import.meta.url)('next-auth/jwt');
-const origin = 'https://veochatbot.vercel.app';
+const origin = 'https://veosystem.vercel.app';
 const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
 const checked = result => { if (result.error) throw new Error(result.error.message); return result.data; };
 const page = checked(await db.from('pages').select('id,name').eq('name', 'SAMA KANA MEDIA').single());

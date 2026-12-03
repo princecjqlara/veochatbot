@@ -5,6 +5,7 @@ import { messengerTimestamp } from '@/lib/messenger-timestamp';
 import { GET as verifyWebhook, POST as processWebhook } from '../webhook/route';
 
 export const maxDuration = 300;
+let nextRoutingErrorLogAt = 0;
 
 // Keep the existing app callback working for every other Page while routing
 // explicitly selected Pages through the AI chatbot's existing delivery path.
@@ -13,21 +14,16 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-    if (process.env.VEO_WORKSPACE_ENABLED === 'true') return NextResponse.json({ error: 'Use the retained VEO primary page connection' }, { status: 410 });
+    // Older app subscriptions can remain active after a Page is connected to
+    // VEO. Preserve their authenticated routing instead of rejecting every
+    // delivery and making Meta repeatedly redeliver it.
     const partnerSecret = process.env.FACEBOOK_PARTNER_APP_SECRET;
     const primarySecret = process.env.FACEBOOK_APP_SECRET;
     const legacyCallback = process.env.FACEBOOK_PARTNER_LEGACY_WEBHOOK_URL;
     const pageIds = new Set((process.env.FACEBOOK_PARTNER_CHATBOT_PAGE_IDS || '')
         .split(',').map(value => value.trim()).filter(Boolean));
-    if (!partnerSecret || !primarySecret || !legacyCallback || pageIds.size === 0) {
+    if (!partnerSecret || !primarySecret || pageIds.size === 0) {
         return NextResponse.json({ error: 'Partner webhook routing is not configured' }, { status: 503 });
-    }
-    let callbackUrl: URL;
-    try {
-        callbackUrl = new URL(legacyCallback);
-        if (callbackUrl.protocol !== 'https:' || callbackUrl.pathname.includes('partner-webhook')) throw new Error('Invalid callback');
-    } catch {
-        return NextResponse.json({ error: 'Invalid partner callback configuration' }, { status: 503 });
     }
     const body = await request.text();
     if (!verifyWebhookSignature(body, request.headers.get('x-hub-signature-256') || '', partnerSecret)) {
@@ -55,6 +51,17 @@ export async function POST(request: NextRequest) {
     }));
     const chatbotEntries = entries.filter(entry => pageIds.has(entry.id!));
     const legacyEntries = entries.filter(entry => !pageIds.has(entry.id!));
+    let callbackUrl: URL | undefined;
+    if (legacyEntries.length) {
+        try {
+            callbackUrl = new URL(legacyCallback || '');
+            const origin = new URL(request.url).origin;
+            if (callbackUrl.protocol !== 'https:' || callbackUrl.pathname.includes('partner-webhook')
+                || callbackUrl.origin === origin && callbackUrl.pathname === '/api/facebook/webhook') throw new Error('Invalid callback');
+        } catch {
+            return NextResponse.json({ error: 'Invalid partner callback configuration' }, { status: 503 });
+        }
+    }
     const operations: Array<Promise<{ destination: string; ok: boolean; status: number }>> = [];
     if (chatbotEntries.length) {
         const chatbotBody = JSON.stringify({ ...payload, entry: chatbotEntries });
@@ -69,7 +76,7 @@ export async function POST(request: NextRequest) {
     }
     if (legacyEntries.length) {
         const legacyBody = JSON.stringify({ ...payload, entry: legacyEntries });
-        operations.push(fetch(callbackUrl, {
+        operations.push(fetch(callbackUrl!, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -85,9 +92,11 @@ export async function POST(request: NextRequest) {
         ? [{ destination: 'routing', message: result.reason instanceof Error ? result.reason.message : 'Routing failed' }]
         : result.value.ok ? [] : [result.value]);
     if (failures.length) {
-        console.error('[FB_PARTNER_WEBHOOK]', failures);
+        if (Date.now() >= nextRoutingErrorLogAt) {
+            nextRoutingErrorLogAt = Date.now() + 60_000;
+            console.error('[FB_PARTNER_WEBHOOK]', failures.map(({ destination, status }) => ({ destination, status: status || 503 })));
+        }
         return NextResponse.json({ error: 'Webhook processing failed; retry required' }, { status: 503 });
     }
-    console.log('[FB_PARTNER_WEBHOOK]', { chatbotEntries: chatbotEntries.length, legacyEntries: legacyEntries.length });
     return NextResponse.json({ success: true, chatbot_entries: chatbotEntries.length, legacy_entries: legacyEntries.length });
 }

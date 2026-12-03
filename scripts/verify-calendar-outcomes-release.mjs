@@ -1,5 +1,5 @@
 import fs from 'node:fs';import assert from 'node:assert/strict';import{createRequire}from'node:module';import pg from'pg';
-const{encode}=createRequire(import.meta.url)('next-auth/jwt'),base=process.argv.find(v=>v.startsWith('--base='))?.slice(7)||'https://veochatbot.vercel.app';
+const{encode}=createRequire(import.meta.url)('next-auth/jwt'),base=process.argv.find(v=>v.startsWith('--base='))?.slice(7)||'https://veosystem.vercel.app';
 const db=new pg.Client({connectionString:process.env.DATABASE_POOLER_URL_5432||process.env.DATABASE_URL,ssl:{rejectUnauthorized:false},query_timeout:120000});
 const receipt={base,customer_messages_sent:0,financial_records_created:0,checks:[]};
 try{

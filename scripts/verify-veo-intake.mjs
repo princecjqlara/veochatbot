@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 
 const { encode } = createRequire(import.meta.url)('next-auth/jwt');
 const launch = JSON.parse(fs.readFileSync('.vercel/workspace-launch-receipt.json', 'utf8'));
-const origin = 'https://veochatbot.vercel.app';
+const origin = 'https://veosystem.vercel.app';
 const db = new pg.Client({ connectionString: process.env.DATABASE_POOLER_URL_5432 || process.env.DATABASE_URL,
     ssl: { rejectUnauthorized: false }, connectionTimeoutMillis: 15000, query_timeout: 30000 });
 const samples = [];
