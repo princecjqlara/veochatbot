@@ -34,16 +34,23 @@ export function tunnelOrigin(value) {
         || /(^|\.)(localhost|local|test|invalid|vercel\.app|trycloudflare\.com)$/.test(url.hostname)||/^\d+\.\d+\.\d+\.\d+$/.test(url.hostname))throw Error('A stable HTTPS tunnel hostname outside Vercel is required');
     return url.origin;
 }
-export function buildEdgeConfig(c) {
+export function buildBackendRoutes(c) {
     validateConfig(c);const destination=tunnelOrigin(c.tunnelOrigin);
     const transform=(key,args,env)=>({type:'request.headers',op:'set',target:{key},args,...(env?{env:[env]}:{})});
-    return {version:3,crons:[],routes:[
+    return [
         {src:'^/(?:api/local-test|local-test|api/cron)(?:/.*)?$',status:404},
-        {src:'^/(.*)$',dest:destination+'/$1',headers:{'Cache-Control':'private, no-store','CDN-Cache-Control':'no-store','Vercel-CDN-Cache-Control':'no-store','x-vercel-enable-rewrite-caching':'0'},
+        {src:'^(/api(?:/.*)?)$',dest:destination+'$1',headers:{'Cache-Control':'private, no-store','CDN-Cache-Control':'no-store','Vercel-CDN-Cache-Control':'no-store','x-vercel-enable-rewrite-caching':'0'},
             transforms:[transform('x-veo-origin-secret','$VEO_LAPTOP_ORIGIN_SECRET','VEO_LAPTOP_ORIGIN_SECRET'),
                 transform('x-forwarded-host',new URL(c.publicOrigin).host),transform('x-forwarded-proto','https'),
                 ...(destination.includes('.ngrok')?[transform('ngrok-skip-browser-warning','true')]:[])]}
-    ]};
+    ];
+}
+/** Prepend backend routes to a real frontend build; never deploy an empty proxy site. */
+export function buildEdgeConfig(c,frontend) {
+    if(frontend?.version!==3||!Array.isArray(frontend.routes)||frontend.routes.length===0)throw Error('A built Vercel frontend routing configuration is required');
+    if(frontend.crons?.length)throw Error('Scheduled backend jobs must run on the laptop');
+    if(frontend.routes.some(route=>/^(?:https?:\/\/|\/?api(?:\/|$))/i.test(route.dest||'')||route.middlewarePath))throw Error('Frontend output must not contain backend destinations or authentication middleware');
+    return {...frontend,crons:[],routes:[...buildBackendRoutes(c),...frontend.routes]};
 }
 export async function loadConfig(file=path.join(ROOT,'server.json')) {
     const absolute=path.resolve(file),stat=await fs.lstat(absolute);

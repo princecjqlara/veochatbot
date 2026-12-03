@@ -2,7 +2,7 @@ import { afterAll,beforeAll,describe,expect,it } from 'vitest';
 import http from 'node:http';
 import { randomBytes,randomUUID } from 'node:crypto';
 import { createGateway } from './gateway.mjs';
-import { PUBLIC_ORIGIN,PROJECT,buildEdgeConfig,validateConfig,tunnelOrigin,sha256 } from './config.mjs';
+import { PUBLIC_ORIGIN,PROJECT,buildBackendRoutes,buildEdgeConfig,validateConfig,tunnelOrigin,sha256 } from './config.mjs';
 
 const secret=randomBytes(32).toString('hex'),previousSecret=randomBytes(32).toString('hex');
 let upstream,gateway,base,c,calls=0,sseClosed=false;
@@ -78,10 +78,22 @@ describe('production laptop origin gateway',()=>{
     });
 });
 describe('Vercel routing artifact',()=>{
-    it('uses the same project/public URL and environment-backed origin secret, with no cron/functions',()=>{
-        const output=buildEdgeConfig(c),route=output.routes.at(-1);expect(output.crons).toEqual([]);expect(output.functions).toBeUndefined();expect(route.dest).toBe('https://veo-backend.example.com/$1');
+    it('routes backend requests with an environment-backed secret while retaining the Vercel frontend',()=>{
+        const frontend={version:3,routes:[{handle:'filesystem'},{src:'^/dashboard/contacts/([^/]+)$',dest:'/dashboard/contacts/[contactId]'}],overrides:{'index.html':{path:''}}};
+        const output=buildEdgeConfig(c,frontend),route=output.routes[1];expect(output.crons).toEqual([]);expect(route.dest).toBe('https://veo-backend.example.com$1');
         expect(route.transforms[0]).toEqual({type:'request.headers',op:'set',target:{key:'x-veo-origin-secret'},args:'$VEO_LAPTOP_ORIGIN_SECRET',env:['VEO_LAPTOP_ORIGIN_SECRET']});
+        expect(output.routes.slice(2)).toEqual(frontend.routes);expect(output.overrides).toEqual(frontend.overrides);
+        const matches=path=>buildBackendRoutes(c).some(route=>new RegExp(route.src).test(path));
+        for(const path of ['/api/auth/session','/api/facebook/webhook','/api/local-backend/events','/api/local-backend/storage/v1/object/signed'])expect(matches(path)).toBe(true);
+        for(const path of ['/','/dashboard','/dashboard/contacts/123','/_next/static/app.js','/favicon.ico','/vintage'])expect(matches(path)).toBe(false);
         expect(JSON.stringify(output)).not.toContain(secret);expect(()=>validateConfig({...c,publicOrigin:'https://another.vercel.app'})).toThrow();
+    });
+    it('refuses a standalone proxy, backend output, or cloud cron schedule as frontend output',()=>{
+        expect(()=>buildEdgeConfig(c)).toThrow('built Vercel frontend');
+        for(const frontend of [{version:3,routes:[]},{version:3,routes:[{src:'/api/(.*)',dest:'/api/$1'}]},
+            {version:3,routes:[{src:'/(.*)',dest:'https://backend.example.com/$1'}]},
+            {version:3,routes:[{middlewarePath:'middleware'}]},
+            {version:3,routes:[{handle:'filesystem'}],crons:[{path:'/api/cron/job',schedule:'* * * * *'}]}])expect(()=>buildEdgeConfig(c,frontend)).toThrow();
     });
     it('refuses test tunnels, insecure origins, routing loops and upstream credentials',()=>{
         for(const value of ['http://origin.example.com','https://temp.trycloudflare.com','https://veosystem.vercel.app','https://u:p@origin.example.com','https://origin.example.com/path','https://127.0.0.1'])expect(()=>tunnelOrigin(value)).toThrow();

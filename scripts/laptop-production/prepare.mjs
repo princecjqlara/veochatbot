@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomBytes,randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { ROOT,repo,PUBLIC_ORIGIN,PROJECT,readJson,writeJson,validateConfig,buildEdgeConfig,loadConfig } from './config.mjs';
+import { ROOT,repo,PUBLIC_ORIGIN,PROJECT,readJson,writeJson,buildBackendRoutes,loadConfig } from './config.mjs';
 import { validateSchedule } from './scheduler.mjs';
 
 await fs.mkdir(ROOT,{recursive:true});
@@ -18,19 +18,17 @@ catch(error){if(error.code!=='ENOENT')throw error;c={kind:'veo-laptop-production
 const args=process.argv.slice(2);for(const arg of args)if(!arg.startsWith('--tunnel='))throw Error('Unsupported option');
 if(c.phase!=='preparation')throw Error('Preparation refuses to rewrite an activated staging or production package');
 const tunnel=args.find(arg=>arg.startsWith('--tunnel='))?.slice(9);
-if(tunnel){c={...c,tunnelOrigin:tunnel};buildEdgeConfig(c);await writeJson(path.join(ROOT,'server.json'),c);}
+if(tunnel){c={...c,tunnelOrigin:tunnel};buildBackendRoutes(c);await writeJson(path.join(ROOT,'server.json'),c);}
 const jobs=await readJson(path.join(repo,'scripts/local-cron/jobs.json'));
 try{validateSchedule(await readJson(path.join(ROOT,'scheduler.json')));}
 catch(error){if(error.code!=='ENOENT')throw error;await writeJson(path.join(ROOT,'scheduler.json'),{kind:'veo-laptop-scheduler-v1',enabled:false,maxConcurrent:1,
     jobs:jobs.jobs.map(job=>({...job,enabled:false,timeoutSeconds:Math.min(job.timeoutSeconds,300)})),databaseJobsEnabled:false});}
-const edge=path.join(ROOT,'vercel-edge');await fs.mkdir(path.join(edge,'.vercel/output/static'),{recursive:true});
-await writeJson(path.join(edge,'.vercel/project.json'),project);
-await writeJson(path.join(edge,'vercel.json'),{version:2,framework:null,buildCommand:null,installCommand:null,outputDirectory:null,crons:[]});
-await writeJson(path.join(edge,'package.json'),{name:'veo-laptop-edge',private:true,version:'1.0.0'});
-if(c.tunnelOrigin)await writeJson(path.join(edge,'.vercel/output/config.json'),buildEdgeConfig(c));
-await writeJson(path.join(edge,'routing-template.json'),buildEdgeConfig({...c,tunnelOrigin:'https://configure-a-stable-tunnel.example.com'}));
+const edge=path.join(ROOT,'frontend-routing');await fs.mkdir(edge,{recursive:true});
+await writeJson(path.join(edge,'routing-template.json'),{architecture:'vercel-frontend-laptop-backend',
+    mergeBeforeFrontendRoutes:true,routes:buildBackendRoutes({...c,tunnelOrigin:c.tunnelOrigin||'https://configure-a-stable-origin.example.com'})});
 await writeJson(path.join(ROOT,'preparation.json'),{at:new Date().toISOString(),publicOrigin:c.publicOrigin,project:PROJECT,phase:c.phase,originSecretPrepared:true,
-    destinationConfirmed:Boolean(c.destinationLaptop),stableTunnelConfigured:Boolean(c.tunnelOrigin),edgeOutputReady:Boolean(c.tunnelOrigin),
+    architecture:'vercel-frontend-laptop-backend',destinationConfirmed:Boolean(c.destinationLaptop),stableTunnelConfigured:Boolean(c.tunnelOrigin),edgeOutputReady:false,
     sourceDatabaseWrites:0,productionEnvironmentChanges:0,deployed:false,schedulerEnabled:false,
-    requiredVercelSecret:'VEO_LAPTOP_ORIGIN_SECRET',secretLocation:'server.json: originSecrets[0]',edgeDirectory:edge});
+    requiredVercelSecret:'VEO_LAPTOP_ORIGIN_SECRET',secretLocation:'server.json: originSecrets[0]',routingDirectory:edge,
+    nextCommand:'node scripts/laptop-production/frontend.mjs prepare'});
 console.log(JSON.stringify({prepared:true,directory:ROOT,publicOrigin:c.publicOrigin,phase:c.phase,tunnelConfigured:Boolean(c.tunnelOrigin),deployed:false}));

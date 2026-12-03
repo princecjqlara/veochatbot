@@ -1,6 +1,24 @@
 # VEO database and backend on this laptop
 
-The public address remains **https://veosystem.vercel.app**. The application, PostgreSQL, private PostgREST, private files and realtime service are prepared on this Windows laptop under **D:\VEO-Production**. The isolated pilot under D:\VEO-Local-Test is separate and is stopped.
+The public address remains **https://veosystem.vercel.app**. Vercel hosts the frontend pages and assets. This Windows laptop runs authentication, all API handlers, Facebook webhooks, background jobs, PostgreSQL, private PostgREST, private files and realtime under **D:\VEO-Production**. The isolated pilot under D:\VEO-Local-Test is separate and is stopped.
+
+The target request flow is browser → Vercel frontend; `/api/...` → protected HTTPS connection → laptop backend. Page and `/_next/static/...` requests stay on Vercel. Authentication and file URLs use the same public domain. The API routing rules preserve the public host, cookies and raw webhook bodies, and inject a private origin key at Vercel. Database credentials stay on the laptop. Vercel may render a dynamic frontend page; business logic and data access run on the laptop.
+
+## Frontend preparation
+
+The frontend package excludes `src/app/api`, middleware, pilot pages, tests and environment files. Its build enables the local-backend browser adapter for files and live updates. The preparation creates a fresh directory without changing the live Vercel project or its existing environment.
+
+~~~powershell
+node scripts/laptop-production/prepare.mjs
+node scripts/laptop-production/frontend.mjs prepare
+node scripts/laptop-production/frontend.mjs build
+~~~
+
+The latest package location is recorded in `D:\VEO-Production\frontend-package.json`. The local build uses only OS environment variables and public frontend configuration. After a stable HTTPS origin is verified, run `vercel build` in that package and then `node scripts/laptop-production/frontend.mjs attach` from this repository to prepend the API routes to the actual Vercel build output. Inspect that combined output before deploying it as a prebuilt deployment. Do not deploy the routing template by itself: it contains no frontend. The old `vercel-edge` standalone proxy preparation is superseded.
+
+Before deploying the frontend, remove the former backend credentials from this Vercel project's build/runtime environment after recording a private rollback copy. Keep only the public frontend configuration and the edge origin key. The current production environment remains unchanged during preparation.
+
+The December 3 frontend build from the working tree passed compilation and TypeScript checks with 25 application routes and zero API handlers. A scan of 187 build artifacts found no private credentials. Local HTTP checks returned 200 for the home page, dashboard, a dynamic contact page and a JavaScript asset, and 404 for authentication/workspace API paths and the pilot page. All 16 focused routing and frontend-boundary tests passed. This verifies the separate frontend locally; combined public routing remains pending. Evidence: `evidence/frontend-build.json` and `evidence/frontend-smoke.json`.
 
 ## Verified local migration
 
@@ -63,4 +81,4 @@ Before switching:
 
 No public database switch has been made by these preparation commands. Tokko remains out of scope.
 
-References: [PostgreSQL Windows binaries](https://www.enterprisedb.com/download-postgresql-binaries), [cloudflared](https://github.com/cloudflare/cloudflared), [Cloudflare Tunnel setup](https://developers.cloudflare.com/tunnel/get-started/), [frp](https://github.com/fatedier/frp), [rathole](https://github.com/rathole-org/rathole), [Vercel Hobby usage](https://vercel.com/docs/plans/hobby), [ngrok free limits](https://ngrok.com/docs/pricing-limits/free-plan-limits).
+References: [Vercel rewrites](https://vercel.com/docs/routing/rewrites), [Vercel build routing configuration](https://vercel.com/docs/build-output-api/configuration), [PostgreSQL Windows binaries](https://www.enterprisedb.com/download-postgresql-binaries), [cloudflared](https://github.com/cloudflare/cloudflared), [Cloudflare Tunnel setup](https://developers.cloudflare.com/tunnel/get-started/), [frp](https://github.com/fatedier/frp), [rathole](https://github.com/rathole-org/rathole), [Vercel Hobby usage](https://vercel.com/docs/plans/hobby), [ngrok free limits](https://ngrok.com/docs/pricing-limits/free-plan-limits).
