@@ -17,11 +17,12 @@ Retain the existing authentication, Facebook app, webhook verification, cron, da
 | App | Object | Production callback |
 | --- | --- | --- |
 | VEO primary app | page, ad_account, permissions | `https://veosystem.vercel.app/api/facebook/webhook` |
-| Retained partner app | page | `https://veosystem.vercel.app/api/facebook/partner-webhook` |
 
-The partner route verifies its own app's signature and routes only the existing Page allowlist to VEO. An unrelated Page requires its explicitly configured legacy destination. Existing subscription fields and API versions are retained; subscriptions belonging to other domains are preserved.
+The production setup and audit scripts are restricted to VEO app `1303511521581652`. Tokko is managed separately; these scripts do not read, verify, or change its app subscriptions. Field repair is restricted to Pages subscribed to the VEO app.
 
-On December 3, 2026 both callbacks were updated and read back as active. The primary app's `page`, `ad_account` and `permissions` subscriptions use the new domain. The partner app's `page` subscription uses the new domain; its separate `permissions` subscription retains its existing external destination. Both routes passed the verification handshake, signed empty delivery and invalid-signature rejection checks. A read-only audit verified all 15 saved Pages are subscribed to the primary app with no Page errors.
+On December 3, 2026 the primary app's `page`, `ad_account` and `permissions` subscriptions were updated and read back as active on the new domain. Its route passed the verification handshake, signed empty delivery and invalid-signature rejection checks. A read-only audit verified all 15 saved Pages are subscribed to the primary app with no Page errors.
+
+An earlier run also changed Tokko's Page callback. The user subsequently directed that Tokko receive no further changes, so its current settings are preserved pending a separate task. Existing historical backups retain the prior callback configuration. VEO's setup instructions and commands exclude Tokko.
 
 Inspect the concrete callback changes with:
 
@@ -35,7 +36,7 @@ After deploying the matching environment and webhook routes, apply them with:
 node scripts/migrate-production-webhooks.mjs --apply
 ```
 
-The script verifies project ownership, performs the Meta verification handshake, checks a signed empty delivery through both routes, and confirms invalid signatures are rejected before changing callbacks. It saves a callback backup under `.vercel` and verifies the saved fields and versions after the update. The checks contain no customer message events.
+The script verifies project ownership, performs the Meta verification handshake, checks a signed empty delivery through VEO's primary route, and confirms invalid signatures are rejected before changing callbacks. It saves a callback backup under `.vercel` and verifies the saved fields and versions after the update. The checks contain no customer message events.
 
 In Meta's Facebook Login settings, the primary app's Valid OAuth Redirect URIs must include `https://veosystem.vercel.app/api/auth/callback/facebook`. This dashboard setting is separate from the webhook subscription. The primary app's App Domains must also include `veosystem.vercel.app`.
 

@@ -9,11 +9,11 @@ const args = process.argv.slice(2);
 if (args.some(arg => arg !== '--apply')) throw Error('Use --apply to move the verified webhook callbacks');
 const apply = args.includes('--apply');
 const env = parseEnv((await fs.readFile(path.join(repo, '.env.local'), 'utf8')).replace(/^\uFEFF/, ''));
+if (env.FACEBOOK_CLIENT_ID !== '1303511521581652') throw Error('Only the VEO Facebook app is permitted; Tokko is outside this migration');
 const project = await readJson(path.join(repo, '.vercel/project.json'));
 if (!await verifyDomain(project, PUBLIC_ORIGIN)) throw Error('The linked project does not own the production domain');
 const apps = [
-    { id: env.FACEBOOK_CLIENT_ID, secret: env.FACEBOOK_CLIENT_SECRET, route: '/api/facebook/webhook' },
-    { id: '1350694239880908', secret: env.FACEBOOK_PARTNER_APP_SECRET, route: '/api/facebook/partner-webhook' }
+    { id: env.FACEBOOK_CLIENT_ID, secret: env.FACEBOOK_CLIENT_SECRET, route: '/api/facebook/webhook' }
 ];
 if (!env.FACEBOOK_WEBHOOK_VERIFY_TOKEN || !env.FACEBOOK_APP_SECRET || apps.some(app => !app.id || !app.secret)) {
     throw Error('Existing Facebook application and verification credentials are required');
@@ -36,9 +36,7 @@ async function probe(app) {
     const handshake = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(20000) });
     if (!handshake.ok || await handshake.text() !== challenge) throw Error(`Webhook handshake failed for ${app.route}: HTTP ${handshake.status}`);
     // Empty arrays exercise authentication and routing without creating an event.
-    const pageId = (env.FACEBOOK_PARTNER_CHATBOT_PAGE_IDS || '').split(',').map(id => id.trim()).find(Boolean);
-    if (app.route.includes('partner') && !pageId) throw Error('Existing partner Page allowlist is required');
-    const payload = JSON.stringify({ object: 'page', entry: app.route.includes('partner') ? [{ id: pageId, messaging: [] }] : [] });
+    const payload = JSON.stringify({ object: 'page', entry: [] });
     const response = await fetch(new URL(app.route, PUBLIC_ORIGIN), {
         method: 'POST', body: payload, headers: {
             'content-type': 'application/json',
@@ -46,7 +44,7 @@ async function probe(app) {
         }, redirect: 'error', signal: AbortSignal.timeout(20000)
     });
     const result = await response.json();
-    if (!response.ok || (app.route.includes('partner') ? result.chatbot_entries !== 1 || result.legacy_entries !== 0 : result.received !== true)) {
+    if (!response.ok || result.received !== true) {
         throw Error(`Signed empty webhook check failed for ${app.route}: HTTP ${response.status}`);
     }
     const invalid = await fetch(new URL(app.route, PUBLIC_ORIGIN), {
@@ -65,11 +63,11 @@ const plan = before.flatMap((saved, index) => saved.subscriptions.flatMap(subscr
     if (url.pathname !== apps[index].route || url.search || url.hash) throw Error('Unexpected existing VEO callback path');
     return [{ appId: saved.appId, object: subscription.object, from: subscription.callback_url, to: PUBLIC_ORIGIN + url.pathname, fields: fields(subscription) }];
 }));
-for (const app of apps) if (!plan.some(row => row.appId === app.id && row.object === 'page')) throw Error('An existing Page subscription is required for both apps');
-const report = { at: new Date().toISOString(), applied: apply, origin: PUBLIC_ORIGIN, plan, probes: [], customerEventsSent: 0, customerMessagesSent: 0 };
+for (const app of apps) if (!plan.some(row => row.appId === app.id && row.object === 'page')) throw Error('An existing VEO Page subscription is required');
+const report = { at: new Date().toISOString(), scope: 'veo-only', applied: apply, origin: PUBLIC_ORIGIN, plan, probes: [], customerEventsSent: 0, customerMessagesSent: 0 };
 if (apply) {
     for (const app of apps) report.probes.push(await probe(app));
-    const backup = path.join(repo, '.vercel/production-domain-webhooks-before.json');
+    const backup = path.join(repo, '.vercel/veo-production-webhooks-before.json');
     try { await fs.writeFile(backup, JSON.stringify(before, null, 2), { flag: 'wx' }); }
     catch (error) { if (error.code !== 'EEXIST') throw error; }
     for (const change of plan.filter(change => change.from !== change.to)) {
