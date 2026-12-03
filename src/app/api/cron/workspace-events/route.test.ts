@@ -26,7 +26,7 @@ it('drains live messages on other minutes without running another identity safet
  const r=await GET(request());expect(await r.json()).toEqual({ok:true,contacts_recovered:0,processed:20});expect(m.rpc).not.toHaveBeenCalled();expect(m.events).toHaveBeenCalledOnce();
 });
 it('keeps live collection every minute and staggers background identity imports every fifteen minutes',()=>{
- const config=JSON.parse(fs.readFileSync('vercel.json','utf8'));
- expect(config.crons).toContainEqual({path:'/api/cron/workspace-events',schedule:'* * * * *'});
- expect(config.crons).toContainEqual({path:'/api/cron/contact-identities',schedule:'9-59/15 * * * *'});
+ const config=JSON.parse(fs.readFileSync('scripts/local-cron/jobs.json','utf8'));
+ expect(config.jobs).toContainEqual(expect.objectContaining({path:'/api/cron/workspace-events',schedule:'* * * * *'}));
+ expect(config.jobs).toContainEqual(expect.objectContaining({path:'/api/cron/contact-identities',schedule:'9-59/15 * * * *'}));
 });

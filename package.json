@@ -10,7 +10,14 @@
     "lint": "eslint \"src/**/*.{ts,tsx}\"",
     "test": "vitest run",
     "test:receipt-cleanup": "node scripts/test-receipt-cleanup.mjs",
-    "typecheck": "tsc --noEmit --incremental false -p tsconfig.check.json"
+    "typecheck": "tsc --noEmit --incremental false -p tsconfig.check.json",
+    "cron:configure": "node scripts/local-cron/configure.mjs",
+    "cron:run": "node --max-old-space-size=128 scripts/local-cron/runner.mjs",
+    "cron:install": "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/local-cron/task.ps1 Install",
+    "cron:start": "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/local-cron/task.ps1 Start",
+    "cron:stop": "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/local-cron/task.ps1 Stop",
+    "cron:status": "node scripts/local-cron/control.mjs status",
+    "cron:test": "node --max-old-space-size=512 node_modules/vitest/vitest.mjs run --maxWorkers=1 --minWorkers=1 scripts/local-cron/core.test.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.39.0",

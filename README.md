@@ -2,6 +2,8 @@
 
 A Next.js application for managing Facebook Page contacts, tags, messaging campaigns, and an AI-powered Messenger chatbot.
 
+Recurring jobs use [local Windows cron](docs/local-cron.md), with their timings in `scripts/local-cron/jobs.json`. `vercel.json` registers no Vercel schedules. Check the laptop runner with `npm run cron:status`.
+
 The chatbot includes a per-Page RAG knowledge base for grounding replies in business information and uploaded photos/videos.
 
 <!-- Last updated for Vercel deployment - Redeploy trigger -->

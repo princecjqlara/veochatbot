@@ -1,0 +1,28 @@
+import path from 'node:path';
+import { readJson,PUBLIC_ORIGIN } from './config.mjs';
+async function credential(){const value=await readJson(path.join(process.env.APPDATA,'com.vercel.cli/Data/auth.json'));if(!value.token)throw Error('Vercel CLI login required to check duplicate schedulers');return value.token;}
+export function cloudCronState(match){
+    if(!match.crons||!Array.isArray(match.crons.definitions))throw Error('Cloud scheduler state is unknown');
+    const explicitlyDisabled=Number.isFinite(match.crons.disabledAt)&&match.crons.disabledAt>=(match.crons.enabledAt||0);
+    return {id:match.id,name:match.name,accountId:match.accountId,cloudEnabled:!explicitlyDisabled&&match.crons.definitions.length>0,
+        definitions:match.crons.definitions.map(({path,schedule})=>({path,schedule})),disabledAt:match.crons.disabledAt};
+}
+export async function projectStatus(project){
+    const token=await credential();let until;
+    for(let page=0;page<10;page++){
+        const url=new URL('https://api.vercel.com/v9/projects');url.searchParams.set('limit','100');if(until)url.searchParams.set('until',until);
+        const response=await fetch(url,{headers:{authorization:'Bearer '+token},signal:AbortSignal.timeout(10000),redirect:'error'});
+        if(!response.ok)throw Error('Vercel project verification unavailable ('+response.status+')');const data=await response.json();
+        const match=data.projects?.find(p=>p.id===project.projectId&&p.name===project.projectName&&p.accountId===project.orgId);
+        if(match)return cloudCronState(match);
+        if(!data.projects?.length||!data.pagination?.next||data.pagination.next===until)break;until=data.pagination.next;
+    }throw Error('Linked VEO project is not accessible. Relink the transferred project before enabling its scheduler.');
+}
+export async function preflight(c){
+    if(c.mode==='loopback')return {ready:true,reason:'local_production_target'};
+    const response=await fetch(PUBLIC_ORIGIN+'/api/auth/providers',{signal:AbortSignal.timeout(10000),redirect:'manual'});await response.body?.cancel();
+    if(!response.ok)return {ready:false,reason:response.headers.get('x-vercel-error')||'WEBSITE_UNAVAILABLE',httpStatus:response.status};
+    const cloud=await projectStatus(c.project);
+    if(cloud.cloudEnabled)return {ready:false,reason:'VERCEL_CRONS_STILL_ENABLED',cloudSchedules:cloud.definitions.length};
+    return {ready:true,reason:'external_scheduler_verified',cloudSchedules:0};
+}
