@@ -40,17 +40,19 @@ The current Vercel CLI account must be able to read the linked project to verify
 
 ```powershell
 npm run cron:stop
-npm run cron:configure -- --relink --enable
+node scripts/local-cron/configure.mjs --relink --enable
 npm run cron:start
 ```
 
 When updating an existing scheduler from the previous domain, stop it before running `cron:configure`. Configuration migrates the stopped scheduler's domain while retaining its credentials and saved job state; project ownership is checked again before any job request.
 
+Commands with configuration flags invoke Node directly because some Windows PowerShell/npm combinations drop forwarded flags.
+
 To move job execution to the laptop **after** the full production backend migration is accepted:
 
 ```powershell
 npm run cron:stop
-npm run cron:configure -- --loopback --enable
+node scripts/local-cron/configure.mjs --loopback --enable
 npm run cron:start
 ```
 
