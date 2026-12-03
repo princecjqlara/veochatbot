@@ -39,7 +39,7 @@ try {
           GRANT USAGE ON SCHEMA public,app_private,extensions,auth,storage TO service_role;
           GRANT ALL ON ALL TABLES IN SCHEMA public,app_private,storage TO service_role;
           GRANT ALL ON ALL SEQUENCES IN SCHEMA public,app_private,storage TO service_role;
-          REVOKE ALL ON SCHEMA public,app_private,storage,auth,extensions FROM anon,authenticated;
+          REVOKE ALL ON SCHEMA public,app_private,storage,auth,extensions FROM PUBLIC,anon,authenticated;
           REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public,app_private FROM PUBLIC;
           GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public,app_private,auth,storage TO service_role;
           GRANT USAGE ON SCHEMA public TO veo_listener;

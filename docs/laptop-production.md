@@ -53,6 +53,7 @@ node scripts/laptop-production/control.mjs stop
 node scripts/laptop-production/control.mjs start
 node scripts/laptop-production/acceptance.mjs
 node scripts/laptop-production/restart-test.mjs
+node --max-old-space-size=512 scripts/laptop-production/backup-restore.mjs
 ~~~
 
 Acceptance and restart rehearsals are restricted to migration phase. They do not send customer events. The original account hashes and signing secrets are retained. No pilot demo accounts are promoted.
@@ -63,19 +64,29 @@ The production adapter uses a separate short-lived service JWT and database inst
 
 Database health uses measured local disk, memory and CPU. The local database budget is 100 GiB with 10 GiB disk reserve, independent of the former provider's 500 MB application budget. It remains bounded by real hardware capacity. Local maintenance updates monitoring without deleting completed event payloads or business data. Archive movement remains disabled during migration.
 
+## Backup and restore rehearsal
+
+The full local rehearsal passed on December 3. A consistent local dump restored into a new, separately named database with **190 tables, 1,011,600 records and ten sequence positions** matching the backup's counts and checksums. The additional table and record are the local backend identity marker. All **264 files** restored with matching SHA-256 hashes. Anonymous schema access is revoked through both explicit grants and the inherited `PUBLIC` role; the service and listener retain their required access. Local application acceptance passed after this permission change. Restored role boundaries and vector operations also passed.
+
+`backup-restore.mjs` only runs against an identified local migration runtime. It exports a database snapshot, holds a storage metadata lock while copying files, backs up private configuration and application environment, and checks every restored row, file and sequence. It retains the separate restore database and its evidence for review; it does not replace the application database or access the hosted source. Physical identifier rebinding is checked in a transaction on the restored copy and rolled back. Starting a complete recovered public runtime remains a separate acceptance step.
+
+The verified bundle is under `D:\VEO-Production\backups\restore-rehearsal-20261203123922877`; its summary is `evidence/backup-restore.json`. Configuration contains private credentials and must remain protected. C: and D: are partitions on the same NVMe drive, and no external drive is currently connected. This local bundle is a recovery rehearsal, not an off-device backup. An external drive or another computer is still required before production cutover.
+
 ## Public connection and final cutover
 
 Vercel needs a stable, reachable HTTPS origin to forward traffic to this laptop. The vercel.app hostname stays unchanged. The origin hostname is only the connection behind Vercel.
 
 The existing ngrok endpoint can establish that connection, but its free plan has request and transfer allowances. Cloudflare Tunnel is another option and requires a domain in a Cloudflare account for a stable public hostname. A free domain delegated to Cloudflare can serve as the origin name. Self-hosted frp/rathole remove a tunnel provider's metering but require a reachable server with a public IP. No repository removes Vercel's quotas while requests still pass through Vercel.
 
-The read-only router discovery found no UPnP public IPv4 configuration. This does not establish that direct access is impossible; router/ISP configuration still needs verification. No router mappings or firewall rules were changed.
+Read-only inspection identified a PLDT Huawei HG8145X6 router at `https://192.168.1.1`. Its status page requires login. Traceroute includes a `100.64.0.0/10` shared-address hop, which suggests carrier NAT; the router's Internet/WAN IPv4 address is still required to confirm whether inbound IPv4 is available. [RFC 6598](https://www.rfc-editor.org/rfc/rfc6598.html) defines this shared range. UPnP did not expose a WAN address. No router mappings or firewall rules were changed, and the current Windows process is not elevated.
+
+A synthetic Vercel preview tested external rewrites without customer data. The IPv4 control returned HTTP 204. An IPv6-only Google origin returned HTTP 502 with `DNS_HOSTNAME_EMPTY`, while local DNS resolved its AAAA address and no IPv4 address. This does not establish a usable IPv6-only path from Vercel to the laptop. The production alias was not changed. Evidence: `evidence/direct-network.json` and `evidence/ipv6-origin-probe.json`; [Vercel's DNS error explanation](https://vercel.com/docs/errors/dns_hostname_empty).
 
 Before switching:
 
 1. Establish the chosen stable HTTPS connection to the protected gateway and test Vercel forwarding, cookies, signed uploads, webhook bytes and reconnecting streams with the real application.
 2. Freeze source writers and its worker owner for a final consistent database/file capture. Restore that fresh snapshot into a separate local target and reconcile it again. The old source stays intact. The present snapshot must not be used as if it contains writes received after capture.
-3. Complete a backup restore rehearsal and arrange an off-device backup destination. The additional copy on the same laptop is not protection against disk failure.
+3. Copy the verified backup to an off-device destination and rehearse recovery of the complete public runtime. The local database/file restore rehearsal has passed; another copy on the same laptop is not protection against disk failure.
 4. Verify the local backend through the unchanged public address, then enable exactly one worker owner against loopback and install the production supervisor task. The task is prepared but installation refuses an unaccepted migration runtime. Current-user tasks require Windows sign-in; unattended service startup across sign-out requires a separately configured Windows service.
 5. Keep the laptop awake and online while serving. Test recovery from process and network failures. After local writes begin, restoring the old backend requires reconciliation rather than a blind routing rollback.
 
