@@ -17,7 +17,7 @@ if (process.argv.includes('--inspect-env-keys')) {
 const variables = (envBody.envs || []).filter(item => item.target?.includes('production'));
 const env = {};
 for (const item of variables.filter(item => ['FACEBOOK_CLIENT_ID','FACEBOOK_PARTNER_CHATBOT_PAGE_IDS'].includes(item.key))) {
-    const response = await fetch(`https://api.vercel.com/v9/projects/${project}/env/${item.id}?decrypt=true&teamId=${team}`, { headers: { Authorization: `Bearer ${auth.token}` } });
+    const response = await fetch(`https://api.vercel.com/v1/projects/${project}/env/${item.id}?teamId=${team}`, { headers: { Authorization: `Bearer ${auth.token}` } });
     const body = await response.json();
     if (!response.ok) throw new Error(body.error?.message || 'Selected routing variable unavailable');
     env[item.key] = body.value;
@@ -25,7 +25,7 @@ for (const item of variables.filter(item => ['FACEBOOK_CLIENT_ID','FACEBOOK_PART
 const primary = env.FACEBOOK_CLIENT_ID;
 if (!/^\d+$/.test(primary || '')) throw new Error('Primary app ID was not decrypted; refuse an inaccurate routing audit');
 const callbacks = [];
-for (const [id,secret,expectedPath] of [[primary,process.env.FACEBOOK_CLIENT_SECRET,'/api/facebook/webhook'],['1350694239880908',local.FACEBOOK_PARTNER_APP_SECRET,'/api/facebook/partner-webhook']]) {
+for (const [id,secret,expectedPath] of [[primary,process.env.FACEBOOK_CLIENT_SECRET || local.FACEBOOK_CLIENT_SECRET,'/api/facebook/webhook'],['1350694239880908',local.FACEBOOK_PARTNER_APP_SECRET,'/api/facebook/partner-webhook']]) {
     const response = await fetch(`https://graph.facebook.com/v24.0/${id}/subscriptions`,{headers:{Authorization:`Bearer ${id}|${secret}`},signal:AbortSignal.timeout(10000)});
     const body = await response.json();
     if(!response.ok || body.error) throw new Error(body.error?.message || 'App callback read failed');
@@ -33,7 +33,7 @@ for (const [id,secret,expectedPath] of [[primary,process.env.FACEBOOK_CLIENT_SEC
     if(!subscription?.active || subscription.callback_url!==`https://veosystem.vercel.app${expectedPath}`) throw new Error(`App ${id} has an unexpected Page callback`);
     callbacks.push({app:id,active:subscription.active,url:subscription.callback_url});
 }
-const db = new pg.Client({ connectionString: process.env.DATABASE_POOLER_URL_5432 || process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } });
+const db = new pg.Client({ connectionString: process.env.DATABASE_POOLER_URL_5432 || process.env.DATABASE_URL || local.DATABASE_POOLER_URL_5432 || local.DATABASE_URL, ssl: { rejectUnauthorized: false }, connectionTimeoutMillis: 10000, statement_timeout: 8000, query_timeout: 10000, options: '-c default_transaction_read_only=on' });
 await db.connect();
 try {
     const pages = (await db.query('SELECT p.id,p.name,p.fb_page_id,p.access_token,c.enabled FROM pages p JOIN chatbot_configs c ON c.page_id=p.id ORDER BY p.name')).rows;

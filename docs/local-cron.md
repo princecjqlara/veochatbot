@@ -10,7 +10,7 @@ The laptop must stay awake, connected and signed in for this task to run. Moving
 
 ## Current state
 
-Configuration, credentials and state are private files under `D:\VEO-Local-Cron`. The production website is now `https://veosystem.vercel.app`. On December 3, 2026 its homepage returned **200**, but `/api/auth/providers` returned **500** with a server-configuration error. The runner targets the new domain and waits while that gate is closed. It has not started cron job requests.
+Configuration, credentials and state are private files under `D:\VEO-Local-Cron`. The production website is `https://veosystem.vercel.app`, owned by the `veochatbot-jj5y` project in the new account. On December 3, 2026 the missing production environment was restored and redeployed: both the homepage and `/api/auth/providers` returned **200**. The runner was relinked, verified that cloud cron definitions were empty, and resumed scheduled requests to the new domain.
 
 After the website becomes available, the runner checks the linked project's Vercel cron metadata and verifies that the new domain belongs to that project's production environment. It waits if the repository still links to the previous project, cloud schedules are still enabled, or ownership/scheduler state cannot be verified. Deploy this version's `vercel.json` (with `crons: []`) to remove those definitions, or disable Vercel cron in that project's settings. Changing the local file alone does not remove cron definitions from an older live deployment.
 
@@ -36,7 +36,7 @@ npm run cron:install
 
 `cron:configure` copies the current `.env.local` cron secret into the private scheduler configuration. It does not print the secret. It does not change any Vercel setting. The actual authorization is checked by the job route; a bad secret produces a recorded failure and backoff.
 
-The current Vercel CLI account must be able to read the linked project to verify that cloud scheduling is disabled. Following a project transfer or creation of a replacement project, sign in with its owning Vercel account, link the repository to that project (`npx vercel link`), and set `.env.local`'s `CRON_SECRET` to that project's value. The previously connected account could not access the new project when this domain was configured. Restart with:
+The current Vercel CLI account must be able to read the linked project to verify that cloud scheduling is disabled. Following a project transfer or creation of a replacement project, sign in with its owning Vercel account, link the repository to that project (`npx vercel link`), and set `.env.local`'s `CRON_SECRET` to that project's value. Restart with:
 
 ```powershell
 npm run cron:stop

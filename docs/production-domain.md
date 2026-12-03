@@ -21,6 +21,8 @@ Retain the existing authentication, Facebook app, webhook verification, cron, da
 
 The partner route verifies its own app's signature and routes only the existing Page allowlist to VEO. An unrelated Page requires its explicitly configured legacy destination. Existing subscription fields and API versions are retained; subscriptions belonging to other domains are preserved.
 
+On December 3, 2026 both callbacks were updated and read back as active. The primary app's `page`, `ad_account` and `permissions` subscriptions use the new domain. The partner app's `page` subscription uses the new domain; its separate `permissions` subscription retains its existing external destination. Both routes passed the verification handshake, signed empty delivery and invalid-signature rejection checks. A read-only audit verified all 15 saved Pages are subscribed to the primary app with no Page errors.
+
 Inspect the concrete callback changes with:
 
 ```powershell
@@ -37,8 +39,12 @@ The script verifies project ownership, performs the Meta verification handshake,
 
 In Meta's Facebook Login settings, the primary app's Valid OAuth Redirect URIs must include `https://veosystem.vercel.app/api/auth/callback/facebook`. This dashboard setting is separate from the webhook subscription. The primary app's App Domains must also include `veosystem.vercel.app`.
 
+The primary app's App Domains already includes the new hostname. The Login redirect allowlist still needs dashboard confirmation because no browser is connected. Its privacy policy URL currently uses `http://veosystem.vercel.app/`; change it to `https://veosystem.vercel.app/` in the dashboard. Meta rejected the API attempt to update that app setting with permission error code 10. No authentication, Page token or application signing secret was rotated.
+
 ## Local scheduler
 
 Follow [local cron setup](local-cron.md) to relink and restart the laptop scheduler. It checks the production domain and confirms that Vercel cron definitions are removed before admitting jobs.
 
 Scheduling on the laptop still invokes Vercel functions until the separate production backend migration is accepted. The isolated database pilot does not serve this public domain.
+
+The existing database still reports critical storage status. Its health job can return HTTP 503 and optional imports remain paused even when scheduler authentication and routing are working.
