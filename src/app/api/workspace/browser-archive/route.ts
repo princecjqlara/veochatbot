@@ -21,19 +21,21 @@ export async function POST(request: NextRequest) {
         if (!workspaceEnabled() || scope?.role !== 'owner') return json({ error: 'Head access required' }, 403);
         const id = request.headers.get('x-archive-id');
         let packet: Buffer | undefined;
-        if (id || request.body) {
-            if (!uuid(id) || !request.body) return json({error:'Invalid archive receipt'}, 400);
+        if (id !== null && (!uuid(id) || !request.body)) return json({error:'Invalid archive receipt'}, 400);
+        if (request.body) {
             const chunks: Uint8Array[] = [];
             const reader = request.body.getReader();
             let length = 0;
             for (;;) {
                 const {value, done} = await reader.read();
                 if (done) break;
+                if (!id && value.length) { await reader.cancel(); return json({error:'Invalid archive receipt'}, 400); }
                 length += value.length;
                 if (length > maxPacket) { await reader.cancel(); return json({error:'Oversized receipt'}, 413); }
                 chunks.push(value);
             }
-            packet = Buffer.concat(chunks);
+            if (id && !length) return json({error:'Invalid archive receipt'}, 400);
+            if (id) packet = Buffer.concat(chunks);
         }
         const db = getSupabaseAdmin(request.signal);
         // The Head can resume archiving even when the laptop scheduler is offline.

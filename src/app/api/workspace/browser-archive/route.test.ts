@@ -34,3 +34,11 @@ it('withholds the archive when Page access is revoked',async()=>{
     m.rpc.mockImplementation(async(name:string)=>({data:name==='veo_can_page'?false:{metrics_fresh:true,resource_metrics_fresh:true}}));
     const denied=await post();expect(denied.status).toBe(503);expect(denied.headers.has('X-Archive-Id')).toBe(false);
 });
+
+it('accepts an empty streamed poll and rejects unidentified bytes', async () => {
+    for (const [body, status] of [[new Uint8Array(0), 200], [new Uint8Array([1]), 400]] as const) {
+        const request = new NextRequest(origin+'/api/workspace/browser-archive', {method:'POST',body,
+            headers:{origin,'x-veo-archive':'1'}});
+        expect((await POST(request)).status).toBe(status);
+    }
+});
