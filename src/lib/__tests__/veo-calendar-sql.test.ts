@@ -329,18 +329,18 @@ it('coordinates cron leases across owners, recovers expiry and keeps recovery fu
     expect((await db.query<any>("SELECT veo_release_background_job('workspace',$1) ok", [one])).rows[0].ok).toBe(false);
     expect((await db.query<any>("SELECT has_function_privilege('anon','veo_claim_background_job(text,uuid)','EXECUTE') OR has_function_privilege('authenticated','veo_calendar_day_details(uuid,date,uuid)','EXECUTE') exposed")).rows[0].exposed).toBe(false);
 });
-it('cleans only old completed payloads in bounded batches and keeps business records and duplicate keys', async () => {
+it('preserves completed payloads until verified archival and keeps business records and duplicate keys', async () => {
     const before = (await db.query<any>('SELECT (SELECT count(*) FROM contacts)::int contacts,(SELECT count(*) FROM tags)::int tags,(SELECT count(*) FROM veo_orders)::int orders,(SELECT count(*) FROM veo_payments)::int payments')).rows[0];
     await db.query("INSERT INTO veo_event_inbox(event_key,page_id,occurred_at,received_at,status,payload) VALUES('storage:pending',$1,now()-interval '8 days',now()-interval '8 days','queued','{\"keep\":true}'),('storage:recent',$1,now(),now(),'done','{\"keep\":true}')", [page]);
     await db.query("INSERT INTO veo_event_inbox(event_key,page_id,occurred_at,received_at,status,payload) SELECT 'storage:old:'||i,$1,now()-interval '8 days',now()-interval '8 days','done','{\"discard\":true}' FROM generate_series(1,501) i", [page]);
-    const result = (await db.query<any>('SELECT veo_storage_maintenance() r')).rows[0].r;expect(result.completed_event_payloads_cleared).toBe(500);
+    const result = (await db.query<any>('SELECT veo_storage_maintenance() r')).rows[0].r;expect(result.completed_event_payloads_cleared).toBe(0);
     const rows = (await db.query<any>("SELECT event_key,payload FROM veo_event_inbox WHERE event_key LIKE 'storage:%'")).rows;
-    expect(rows).toHaveLength(503);expect(rows.filter(r => r.event_key.startsWith('storage:old:') && Object.keys(r.payload).length)).toHaveLength(1);
+    expect(rows).toHaveLength(503);expect(rows.filter(r => r.event_key.startsWith('storage:old:') && Object.keys(r.payload).length)).toHaveLength(501);
     expect(rows.find(r => r.event_key === 'storage:pending').payload.keep).toBe(true);expect(rows.find(r => r.event_key === 'storage:recent').payload.keep).toBe(true);
     expect((await db.query<any>('SELECT (SELECT count(*) FROM contacts)::int contacts,(SELECT count(*) FROM tags)::int tags,(SELECT count(*) FROM veo_orders)::int orders,(SELECT count(*) FROM veo_payments)::int payments')).rows[0]).toEqual(before);
     expect((await db.query<any>("SELECT count(*)::int n FROM cron.job WHERE jobname='veo-storage-protection'")).rows[0].n).toBe(1);
 });
-it('uses a compact retention index and retains the deterministic 500-row cleanup when timestamps tie', async () => {
+it('retains the compact index and preserves every tied-timestamp event without a verified archive', async () => {
     await db.exec('BEGIN');
     try {
         const index = (await db.query<any>("SELECT pg_get_indexdef(indexrelid) definition,indnkeyatts keys FROM pg_index WHERE indexrelid='public.veo_event_retention_due'::regclass")).rows[0];
@@ -348,10 +348,10 @@ it('uses a compact retention index and retains the deterministic 500-row cleanup
         expect(index.definition).toContain('(received_at)');
         expect(index.definition).not.toContain('(received_at, event_key)');
         await db.query("INSERT INTO veo_event_inbox(event_key,page_id,occurred_at,received_at,status,payload) SELECT 'compact-retention:'||lpad(i::text,4,'0'),$1,now()-interval '9 days',now()-interval '9 days','done','{\"retained_until_expiry\":true}' FROM generate_series(1,501) i", [page]);
-        const before = (await db.query<any>("SELECT event_key FROM veo_event_inbox WHERE status='done' AND received_at<now()-interval '7 days' AND payload<>'{}'::jsonb ORDER BY received_at,event_key LIMIT 500")).rows.map(r => r.event_key);
+        const before = (await db.query<any>("SELECT row_to_json(i)::text line FROM veo_event_inbox i WHERE event_key LIKE 'compact-retention:%' ORDER BY event_key")).rows;
         const result = (await db.query<any>('SELECT veo_storage_maintenance() r')).rows[0].r;
-        expect(result.completed_event_payloads_cleared).toBe(500);
-        expect((await db.query<any>("SELECT event_key FROM veo_event_inbox WHERE event_key=ANY($1::text[]) AND payload='{}'::jsonb ORDER BY event_key", [before])).rows.map(r => r.event_key)).toEqual([...before].sort());
+        expect(result.completed_event_payloads_cleared).toBe(0);
+        expect((await db.query<any>("SELECT row_to_json(i)::text line FROM veo_event_inbox i WHERE event_key LIKE 'compact-retention:%' ORDER BY event_key")).rows).toEqual(before);
         expect((await db.query<any>("SELECT count(*)::int n FROM veo_event_inbox WHERE event_key LIKE 'compact-retention:%'")).rows[0].n).toBe(501);
         expect((await db.query<any>("SELECT payload FROM veo_event_inbox WHERE event_key='compact-retention:0501'")).rows[0].payload).toEqual({retained_until_expiry:true});
     } finally { await db.exec('ROLLBACK'); }

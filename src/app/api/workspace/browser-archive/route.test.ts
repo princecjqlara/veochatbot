@@ -1,4 +1,4 @@
-﻿import {beforeEach, afterEach, expect, it, vi} from 'vitest';
+import {beforeEach, afterEach, expect, it, vi} from 'vitest';
 import {NextRequest} from 'next/server';
 const m=vi.hoisted(()=>({session:vi.fn(),scope:vi.fn(),rpc:vi.fn(),run:vi.fn()}));
 vi.mock('@/lib/get-session',()=>({getSessionFromRequest:m.session}));
@@ -17,7 +17,7 @@ beforeEach(()=>{
     m.rpc.mockImplementation(async (name:string)=>({data:name==='veo_can_page'?true:{metrics_fresh:true,resource_metrics_fresh:true}}));
     m.run.mockImplementation(async(_db,options)=>({archived_rows:await options.beforeCommit({id,tenant_id:'tenant',page_id:'page'},Buffer.from('fixture archive'))?1:0}));
 });
-afterEach(()=>vi.unstubAllEnvs());
+afterEach(() => { vi.unstubAllEnvs(); });
 it('verifies the exact returned packet; corrupt bytes get a replacement before retirement',async()=>{
     const offer=await post();expect(offer.headers.get('X-Archive-Id')).toBe(id);
     const bytes=await offer.arrayBuffer();expect(Buffer.from(bytes).includes('fixture archive')).toBe(false);
