@@ -44,7 +44,7 @@ export async function POST(req: NextRequest) {
             const read = await store.download(path);
             if (read.error || !Buffer.from(await read.data.arrayBuffer()).equals(bytes)) throw Error('Calendar backup verification failed');
             const result = await db.rpc('veo_head_calendar_batch',{p_actor:actor,p_page:packet.page,p_archive:id,p_rows:packet.rows});
-            if (result.error?.code === '40001') return json({queue_empty:true});
+            if (result.error?.code === 'PVA01') return json({queue_empty:true});
             if (result.error) throw result.error;
             return json({archived_rows:result.data,queue_empty:true});
         }

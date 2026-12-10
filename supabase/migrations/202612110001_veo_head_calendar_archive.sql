@@ -46,7 +46,7 @@ BEGIN
    IF EXISTS(SELECT 1 FROM app_private.veo_calendar_archived_keys k WHERE (k.page_id,k.message_id)=(p_page,item.message_id) AND k.archive_id=p_archive)
    THEN CONTINUE;END IF;
    DELETE FROM app_private.veo_calendar_messages_compact c WHERE (c.page_id,c.message_id)=(p_page,item.message_id) AND to_jsonb(c)=entry;
-   IF NOT FOUND THEN RAISE EXCEPTION 'Calendar archive changed' USING ERRCODE='40001';END IF;
+   IF NOT FOUND THEN RAISE EXCEPTION 'Calendar archive changed' USING ERRCODE='PVA01';END IF;
    INSERT INTO app_private.veo_calendar_archived_keys VALUES(p_page,item.message_id,p_archive);
    moved:=moved+1;
  END LOOP;
