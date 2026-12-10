@@ -3,7 +3,7 @@ import { NextRequest } from 'next/server';
 const m = vi.hoisted(() => ({ session:vi.fn(),scope:vi.fn(),rpc:vi.fn(),upload:vi.fn(),download:vi.fn() }));
 vi.mock('@/lib/get-session', () => ({getSessionFromRequest:m.session}));
 vi.mock('@/lib/veo-workspace', () => ({workspaceScope:m.scope,workspaceEnabled:()=>true,uuid:(s:string)=>/^[0-9a-f-]{36}$/.test(s)}));
-vi.mock('@/lib/supabase', () => ({getSupabaseAdmin:()=>({rpc:m.rpc,storage:{from:()=>({upload:m.upload,download:m.download})}})}));
+vi.mock('@/lib/supabase', () => ({getSupabaseAdmin:()=>({rpc:m.rpc,storage:{from:(bucket:string)=>{if(bucket!=='veo-head-calendar-backups') throw Error('Incorrect bucket'); return {upload:m.upload,download:m.download};}}})}));
 import { POST } from './route';
 const origin='https://example.test';
 function request(body?: ArrayBuffer,id?: string,download=false) {

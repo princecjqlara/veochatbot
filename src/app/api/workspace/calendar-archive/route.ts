@@ -37,7 +37,7 @@ export async function POST(req: NextRequest) {
                 return json({page:packet.page,rows:packet.rows});
             }
             // Preserve an immutable recovery copy before atomically retiring identical rows.
-            const store = db.storage.from('veo-event-archive-backups');
+            const store = db.storage.from('veo-head-calendar-backups');
             const path = scope.tenant_id+'/calendar/'+actor+'/'+id+'.bin';
             const upload = await store.upload(path,bytes,{upsert:false,contentType:'application/octet-stream'});
             if (upload.error && !/already exists|duplicate/i.test(upload.error.message)) throw upload.error;
@@ -53,7 +53,7 @@ export async function POST(req: NextRequest) {
         const page = scope.page_ids[index % scope.page_ids.length];
         const result = await db.rpc('veo_head_calendar_batch',{p_actor:actor,p_page:page});
         if (result.error) throw result.error;
-        if (!result.data?.length) return json({queue_empty:true});
+        if (!result.data?.length) return json({queue_empty:true,page_count:scope.page_ids.length});
         const rows = result.data.slice();
         let raw = Buffer.from(JSON.stringify({category:'calendar',page,rows}));
         while (raw.length + 28 > limit && rows.length > 1) {

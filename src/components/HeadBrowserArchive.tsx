@@ -33,6 +33,7 @@ export default function HeadBrowserArchive({actor, calendar = false}: {actor: st
         const controller = new AbortController();
         const deviceStore = calendar ? actor + ':calendar' : actor;
         let nextPage = 0;
+        let emptyPages = 0;
         async function sync() {
             const pending = await pendingBrowserArchive(deviceStore);
             const headers: Record<string, string> = { 'X-Veo-Archive': '1' };
@@ -46,14 +47,19 @@ export default function HeadBrowserArchive({actor, calendar = false}: {actor: st
                 if (closed) return 60000;
                 await saveBrowserArchive(deviceStore, {id, bytes});
                 if (!closed) setStatus('Saved on this device. Verifying the browser copy.');
-                return 1500;
+                return 100;
             }
             const result = await response.json();
-            if (calendar) nextPage++;
+            if (calendar && id === null && !pending && result.queue_empty) {
+                nextPage++;
+                if (++emptyPages < result.page_count) return 2000;
+                emptyPages = 0;
+            }
             if (pending && result.archived_rows > 0) {
                 await acknowledgeBrowserArchive(deviceStore, pending.id);
                 if (!closed) setStatus('Verified browser archive · ' + result.archived_rows + ' records moved in the last batch');
-                return 15000;
+                emptyPages = 0;
+                return result.deferred ? 60000 : 2000;
             }
             if (pending && result.queue_empty) await acknowledgeBrowserArchive(deviceStore, pending.id);
             if (!closed) setStatus(result.deferred ? 'Archiving paused while the database is busy' : 'Browser archive ready');
