@@ -41,3 +41,11 @@ it('keeps phase failures and unavailable phase monitoring unhealthy even with he
         const body = await response.json();expect(body.maintenance_phases_healthy).toBe(expectedHealthy);
     }
 });
+
+it('keeps storage monitoring on cadence while a measured database budget warning is active', async () => {
+    m.rpc.mockResolvedValueOnce({data:{status:'critical', database_bytes:760000000, database_budget_bytes:500000000,
+        metrics_fresh:true, resource_metrics_fresh:true, maintenance_healthy:true, resource_pressure:false, disk_available_bytes:973000000}});
+    const response = await GET(request());
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ok:true,healthy:false,status:'critical'});
+});

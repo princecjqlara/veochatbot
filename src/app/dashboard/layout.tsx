@@ -5,6 +5,7 @@ import { useRouter, usePathname } from 'next/navigation';
 import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { LogOut, Menu, MessageCircle, X } from 'lucide-react';
+import HeadBrowserArchive from '@/components/HeadBrowserArchive';
 import VeoTelegramProfile from '@/components/VeoTelegramProfile';
 import VeoTelegramReminder from '@/components/VeoTelegramReminder';
 import VeoDashboardNavigation from '@/components/VeoDashboardNavigation';
@@ -59,6 +60,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             </div>
         </aside>
         <div className="min-w-0 flex-1">
+            {session.user.role === 'owner' && session.user.id && <HeadBrowserArchive key={session.user.id} actor={session.user.id} />}
             <header className="flex min-h-16 items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 sm:px-6 lg:px-8">
                 <Suspense fallback={<span className="text-sm text-slate-500">Workspace</span>}><VeoDashboardBreadcrumb role={session.user.role} /></Suspense>
                 <div className="flex shrink-0 items-center gap-3 text-xs text-slate-500"><span className="hidden sm:inline">Philippine time</span><span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 font-medium capitalize text-slate-600">{session.user.role?.replaceAll('_', ' ') || 'My account'}</span></div>
