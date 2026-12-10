@@ -77,7 +77,7 @@ async function analyze(messages: ProfileMessage[], deadline: number, requestedFi
         evidence: point.evidence.map(proof => ({ ...proof, message_id: referenceIds.get(proof.message_id) || '' })) })));
     const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
         method: 'POST', headers: { Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`, 'Content-Type': 'application/json',
-            'HTTP-Referer': process.env.NEXTAUTH_URL || 'https://veosystem.vercel.app', 'X-OpenRouter-Title': 'VeoBot contact profile' },
+            'HTTP-Referer': process.env.NEXTAUTH_URL || 'https://veoworkspace.vercel.app', 'X-OpenRouter-Title': 'VeoBot contact profile' },
         body: JSON.stringify({ model: process.env.OPENROUTER_MODEL || DEFAULT_CHATBOT_MODEL, reasoning_effort: 'none', max_completion_tokens: 8500,
             response_format: { type: 'json_schema', json_schema: { name: 'contact_conversation_profile', strict: true, schema: analysisSchema } },
             messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: JSON.stringify(digest

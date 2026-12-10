@@ -38,14 +38,14 @@ describe('local cron execution',()=>{
     });
     it('waits when Vercel disables the website and sends no cron requests',async()=>{
         const fetcher=vi.fn(async()=>new Response('',{status:402,headers:{'x-vercel-error':'DEPLOYMENT_DISABLED'}}));vi.stubGlobal('fetch',fetcher);
-        expect(await preflight({mode:'https-vercel',publicOrigin:PUBLIC_ORIGIN,targetOrigin:PUBLIC_ORIGIN})).toEqual({ready:false,reason:'DEPLOYMENT_DISABLED',httpStatus:402});expect(fetcher).toHaveBeenCalledTimes(1);expect(String(fetcher.mock.calls[0][0])).toBe('https://veosystem.vercel.app/api/auth/providers');
+        expect(await preflight({mode:'https-vercel',publicOrigin:PUBLIC_ORIGIN,targetOrigin:PUBLIC_ORIGIN})).toEqual({ready:false,reason:'DEPLOYMENT_DISABLED',httpStatus:402});expect(fetcher).toHaveBeenCalledTimes(1);expect(String(fetcher.mock.calls[0][0])).toBe('https://veoworkspace.vercel.app/api/auth/providers');
     });
     it('migrates the old domain only while stopped and retains private credentials',()=>{
         const c={kind:'veo-local-cron-v1',instance:'11111111-1111-4111-8111-111111111111',enabled:false,mode:'https-vercel',
             publicOrigin:'https://veochatbot.vercel.app',targetOrigin:'https://veochatbot.vercel.app',project:{projectId:'prj_previous',orgId:'team_previous',projectName:'veochatbot'},
             controlSecret:'a'.repeat(64),cronSecret:'b'.repeat(32),lockPort:35552};
         expect(()=>validateConfig(c)).toThrow();expect(()=>migrateOrigin({...c,enabled:true})).toThrow('Stop local cron');
-        const updated=migrateOrigin(c);expect(updated.targetOrigin).toBe('https://veosystem.vercel.app');expect(updated.cronSecret).toBe(c.cronSecret);expect(updated.project.projectId).toBe(c.project.projectId);
+        const updated=migrateOrigin(c);expect(updated.targetOrigin).toBe('https://veoworkspace.vercel.app');expect(updated.cronSecret).toBe(c.cronSecret);expect(updated.project.projectId).toBe(c.project.projectId);
         expect(()=>validateConfig({...updated,project:{...c.project,projectName:'veosystem'}})).not.toThrow();
     });
     it('waits on the new auth configuration error and does not touch job endpoints',async()=>{
@@ -58,7 +58,7 @@ describe('local cron execution',()=>{
         vi.spyOn(fs,'readFile').mockResolvedValue(JSON.stringify({token:'test-vercel-token'}));
         const fetcher=vi.fn(async input=>{
             const url=new URL(input);
-            if(url.hostname==='veosystem.vercel.app')return new Response('{}');
+            if(url.hostname==='veoworkspace.vercel.app')return new Response('{}');
             expect(url.searchParams.get('teamId')).toBe(project.orgId);
             return new Response(JSON.stringify(url.pathname.endsWith('/domains')?{domains:[{name:'veochatbot.vercel.app'}]}:
                 {projects:[{id:project.projectId,name:project.projectName,accountId:project.orgId,crons:{definitions:[]}}]}));

@@ -1,5 +1,5 @@
 import fs from 'node:fs';import assert from 'node:assert/strict';import pg from 'pg';import {createRequire}from'node:module';
-const{encode}=createRequire(import.meta.url)('next-auth/jwt'),base=process.argv.find(arg=>arg.startsWith('--base='))?.slice(7)||'https://veosystem.vercel.app';
+const{encode}=createRequire(import.meta.url)('next-auth/jwt'),base=process.argv.find(arg=>arg.startsWith('--base='))?.slice(7)||'https://veoworkspace.vercel.app';
 const month=new Date(Date.now()+8*3600000).toISOString().slice(0,7),[year,m]=month.split('-').map(Number),from=new Date(Date.UTC(year,m-1,1)-8*3600000),to=new Date(Date.UTC(year,m,1)-8*3600000);
 const db=new pg.Client({connectionString:process.env.DATABASE_POOLER_URL_5432||process.env.DATABASE_URL,ssl:{rejectUnauthorized:false},connectionTimeoutMillis:15000});const receipt={at:new Date().toISOString(),base,checks:[],financial_records_created:0,ad_budgets_changed:0};
 try{await db.connect();const selected=(await db.query(`SELECT s.page_id,up.user_id,p.name,count(*) AS n FROM ad_contact_sources s JOIN user_pages up ON up.page_id=s.page_id JOIN pages p ON p.id=s.page_id

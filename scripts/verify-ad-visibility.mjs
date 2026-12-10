@@ -1,5 +1,5 @@
 import fs from'node:fs';import assert from'node:assert/strict';import{createRequire}from'node:module';import{randomUUID}from'node:crypto';import pg from'pg';
-const require=createRequire(import.meta.url),{parse}=require('../../node_modules/dotenv'),{encode}=require('next-auth/jwt'),env=parse(fs.readFileSync(new URL('../.env.local',import.meta.url))),base='https://veosystem.vercel.app';
+const require=createRequire(import.meta.url),{parse}=require('../../node_modules/dotenv'),{encode}=require('next-auth/jwt'),env=parse(fs.readFileSync(new URL('../.env.local',import.meta.url))),base='https://veoworkspace.vercel.app';
 const ids=['656646850875530','717828411409985','725843003947429','619355471260631','781078668411527'],db=new pg.Client({connectionString:env.DATABASE_POOLER_URL_5432||env.DATABASE_URL,ssl:{rejectUnauthorized:false},connectionTimeoutMillis:15000});
 const receipt={at:new Date().toISOString(),production:base,checks:[],ads:[],ranges:[],messages_sent:0,manual_contact_ad_assignments:0,campaign_budgets_changed:0,history_note:'Opening contact forecasts can reconcile earlier verified inquiry dates and clear an unsupported original ad; metadata import itself never assigns contact origins.'};
 try{

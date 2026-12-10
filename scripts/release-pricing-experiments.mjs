@@ -82,7 +82,7 @@ try {
             const user = (await db.query('SELECT user_id FROM public.user_pages WHERE page_id=$1 LIMIT 1', [first.pageId])).rows[0];
             assert.ok(user, 'A Page member is required for deployed API verification');
             const token = await encode({ secret: process.env.NEXTAUTH_SECRET, token: { id: user.user_id, name: 'Pricing rollout verification' }, maxAge: 600 });
-            const response = await fetch('https://veosystem.vercel.app/api/pages/' + first.pageId + '/chatbot/pricing?presets=owner', {
+            const response = await fetch('https://veoworkspace.vercel.app/api/pages/' + first.pageId + '/chatbot/pricing?presets=owner', {
                 headers: { Cookie: '__Secure-next-auth.session-token=' + token }, signal: AbortSignal.timeout(30000) });
             assert.equal(response.status, 200, 'Deploy the pricing application before activation');
             const preview = await response.json();

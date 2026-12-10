@@ -124,8 +124,12 @@ type ScheduledMessageTemplateSelection = {
     templateLanguage: string;
 };
 
-const CONTACT_MEDIA_DRAFT_STORAGE_PREFIX = 'tokko:contact-bulk-media-draft:';
-const CAMPAIGN_MEDIA_STORAGE_PREFIX = 'tokko:campaign-media:';
+// Drafts saved by the historical build still sit under the legacy prefix; new
+// writes use the VEO prefix and reads fall back to the old key.
+const CONTACT_MEDIA_DRAFT_STORAGE_PREFIX = 'veo:contact-bulk-media-draft:';
+// eslint-disable-next-line no-restricted-syntax -- historical localStorage data was written under this prefix
+const LEGACY_CONTACT_MEDIA_DRAFT_STORAGE_PREFIX = 'tokko:contact-bulk-media-draft:';
+const CAMPAIGN_MEDIA_STORAGE_PREFIX = 'veo:campaign-media:';
 const MAX_LOCAL_MEDIA_BYTES = 3 * 1024 * 1024;
 
 type StoredCampaignMedia = {
@@ -137,6 +141,12 @@ type StoredCampaignMedia = {
 
 function getContactMediaDraftStorageKey(pageId: string) {
     return `${CONTACT_MEDIA_DRAFT_STORAGE_PREFIX}${pageId}`;
+}
+
+function readContactMediaDraftRaw(pageId: string): string | null {
+    if (typeof window === 'undefined') return null;
+    return window.localStorage.getItem(getContactMediaDraftStorageKey(pageId))
+        ?? window.localStorage.getItem(`${LEGACY_CONTACT_MEDIA_DRAFT_STORAGE_PREFIX}${pageId}`);
 }
 
 function getCampaignMediaStorageKey(campaignId: string) {
@@ -445,7 +455,7 @@ export default function ContactsPage() {
 
     useEffect(() => {
         if (!selectedPageId) return;
-        const stored = window.localStorage.getItem(getContactMediaDraftStorageKey(selectedPageId));
+        const stored = readContactMediaDraftRaw(selectedPageId);
         if (!stored) {
             setBulkMediaUrl('');
             return;

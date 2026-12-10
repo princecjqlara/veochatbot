@@ -13,7 +13,7 @@ function callback(query = 'state=' + 's'.repeat(43) + '&code=private-auth-code',
     return new NextRequest('https://veo.test/api/auth/callback/facebook?' + query, { headers: { Cookie: PAGE_AUTH_COOKIE + '=' + cookie } });
 }
 beforeEach(() => {
-    vi.clearAllMocks(); vi.stubEnv('NEXTAUTH_SECRET', 'private-test-secret'); vi.stubEnv('FACEBOOK_CLIENT_ID', 'app'); vi.stubEnv('FACEBOOK_CLIENT_SECRET', 'private-app-secret');
+    vi.clearAllMocks(); vi.stubEnv('NEXTAUTH_SECRET', 'private-test-secret'); vi.stubEnv('FACEBOOK_CLIENT_ID', '1303511521581652'); vi.stubEnv('FACEBOOK_CLIENT_SECRET', 'private-app-secret');
     m.owner.mockResolvedValue({ user_id: 'owner', tenant_id: 'tenant', role: 'owner', launch_at: '2026-11-01' }); m.rpc.mockResolvedValue({ data: true }); m.upsert.mockResolvedValue({ data: {} }); m.saved = { id: grantId };
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });

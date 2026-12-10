@@ -3,10 +3,10 @@ import {createRequire} from 'node:module';
 import pg from 'pg';
 const {parse}=createRequire(import.meta.url)('../../node_modules/dotenv');
 const env=parse(fs.readFileSync(new URL('../.env.local',import.meta.url)));
-const apply=process.argv.includes('--apply'),base='https://veosystem.vercel.app',required=['messages','messaging_postbacks','message_echoes','messaging_referrals'];
+const apply=process.argv.includes('--apply'),base='https://veoworkspace.vercel.app',required=['messages','messaging_postbacks','message_echoes','messaging_referrals'];
 const ids=['656646850875530','717828411409985','725843003947429','619355471260631','781078668411527'];
-const configs=[{id:env.FACEBOOK_CLIENT_ID,secret:env.FACEBOOK_CLIENT_SECRET,path:'/api/facebook/webhook'},
- {id:'1350694239880908',secret:env.FACEBOOK_PARTNER_APP_SECRET,path:'/api/facebook/partner-webhook'}];
+if(env.FACEBOOK_CLIENT_ID !== '1303511521581652') throw Error('VEO primary app required');
+const configs=[{id:env.FACEBOOK_CLIENT_ID,secret:env.FACEBOOK_CLIENT_SECRET,path:'/api/facebook/webhook'}];
 async function graph(path,token,options={}){
  const r=await fetch('https://graph.facebook.com/v24.0/'+path,{...options,headers:{Authorization:'Bearer '+token,...options.headers},signal:AbortSignal.timeout(12000)});const b=await r.json();
  if(!r.ok||b.error){const e=new Error('Meta rejected request');e.code=b.error?.code||r.status;e.subcode=b.error?.error_subcode;throw e;}return b;
@@ -40,6 +40,8 @@ try{
    if(recognized.length!==1)throw Object.assign(new Error('Ambiguous Page routing'),{code:'UNEXPECTED_PAGE_ROUTING'});
    const current=recognized[0],fields=[...new Set([...(current.subscribed_fields||[]),...required])];
    if(apply&&fields.some(f=>!current.subscribed_fields.includes(f))){
+    const info=await graph('debug_token?input_token='+encodeURIComponent(page.access_token),configs[0].id+'|'+configs[0].secret);
+    if(!info.data?.is_valid || info.data.app_id!==configs[0].id)throw Error('VEO Page token required');
     const saved=await graph(page.fb_page_id+'/subscribed_apps',page.access_token,{method:'POST',body:new URLSearchParams({subscribed_fields:fields.join(',')})});
     if(saved.success!==true)throw Object.assign(new Error('Not confirmed'),{code:'UPDATE_NOT_CONFIRMED'});
    }

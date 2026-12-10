@@ -29,7 +29,7 @@ for (const [id,secret,expectedPath] of [[primary,process.env.FACEBOOK_CLIENT_SEC
     const body = await response.json();
     if(!response.ok || body.error) throw new Error(body.error?.message || 'App callback read failed');
     const subscription = body.data?.find(item=>item.object==='page');
-    if(!subscription?.active || subscription.callback_url!==`https://veosystem.vercel.app${expectedPath}`) throw new Error(`App ${id} has an unexpected Page callback`);
+    if(!subscription?.active || subscription.callback_url!==`https://veoworkspace.vercel.app${expectedPath}`) throw new Error(`App ${id} has an unexpected Page callback`);
     callbacks.push({app:id,active:subscription.active,url:subscription.callback_url});
 }
 const db = new pg.Client({ connectionString: process.env.DATABASE_POOLER_URL_5432 || process.env.DATABASE_URL || local.DATABASE_POOLER_URL_5432 || local.DATABASE_URL, ssl: { rejectUnauthorized: false }, connectionTimeoutMillis: 10000, statement_timeout: 8000, query_timeout: 10000, options: '-c default_transaction_read_only=on' });

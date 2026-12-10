@@ -38,4 +38,16 @@ describe('campaign message sequences', () => {
         ]);
         expect(parseCampaignMessageSequence(serialized)).toEqual(['Send this', 'Then this']);
     });
+
+    it('writes the VEO prefix and still parses rows saved by the historical build', () => {
+        const serialized = serializeCampaignMessageSequence(['Send this', 'Then this']);
+        expect(serialized.startsWith('__VEO_MESSAGE_SEQUENCE_V1__')).toBe(true);
+        expect(serialized).not.toContain('TOKKO');
+
+        const legacy = '__TOKKO_MESSAGE_SEQUENCE_V1__' + serialized.slice('__VEO_MESSAGE_SEQUENCE_V1__'.length);
+        expect(parseCampaignMessageSequence(legacy)).toEqual(['Send this', 'Then this']);
+
+        const legacySingle = '__TOKKO_MESSAGE_SEQUENCE_V1__' + JSON.stringify([{ text: 'Historical part' }]);
+        expect(parseCampaignMessageSequence(legacySingle)).toEqual(['Historical part']);
+    });
 });

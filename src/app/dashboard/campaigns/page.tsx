@@ -40,8 +40,14 @@ const CAMPAIGN_ENVELOPE_MAP: Record<string, string> = {
     simple_1: 'simple_msg_v4',
 };
 
-const CAMPAIGN_MEDIA_STORAGE_PREFIX = 'tokko:campaign-media:';
-const PAGE_MEDIA_DRAFT_STORAGE_PREFIX = 'tokko:page-media-draft:';
+// Drafts saved by the historical build still sit under the legacy prefix; new
+// writes use the VEO prefix and reads fall back to the old key.
+const CAMPAIGN_MEDIA_STORAGE_PREFIX = 'veo:campaign-media:';
+// eslint-disable-next-line no-restricted-syntax -- historical localStorage data was written under this prefix
+const LEGACY_CAMPAIGN_MEDIA_STORAGE_PREFIX = 'tokko:campaign-media:';
+const PAGE_MEDIA_DRAFT_STORAGE_PREFIX = 'veo:page-media-draft:';
+// eslint-disable-next-line no-restricted-syntax -- historical localStorage data was written under this prefix
+const LEGACY_PAGE_MEDIA_DRAFT_STORAGE_PREFIX = 'tokko:page-media-draft:';
 const MAX_LOCAL_MEDIA_BYTES = 3 * 1024 * 1024;
 
 type StoredCampaignMedia = {
@@ -56,14 +62,26 @@ function getCampaignMediaStorageKey(campaignId: string) {
     return `${CAMPAIGN_MEDIA_STORAGE_PREFIX}${campaignId}`;
 }
 
+function readStoredCampaignMediaRaw(campaignId: string): string | null {
+    if (typeof window === 'undefined') return null;
+    return window.localStorage.getItem(getCampaignMediaStorageKey(campaignId))
+        ?? window.localStorage.getItem(`${LEGACY_CAMPAIGN_MEDIA_STORAGE_PREFIX}${campaignId}`);
+}
+
 function getPageMediaDraftStorageKey(pageId: string) {
     return `${PAGE_MEDIA_DRAFT_STORAGE_PREFIX}${pageId}`;
+}
+
+function readPageMediaDraftRaw(pageId: string): string | null {
+    if (typeof window === 'undefined') return null;
+    return window.localStorage.getItem(getPageMediaDraftStorageKey(pageId))
+        ?? window.localStorage.getItem(`${LEGACY_PAGE_MEDIA_DRAFT_STORAGE_PREFIX}${pageId}`);
 }
 
 function readStoredCampaignMedia(campaignId: string): StoredCampaignMedia | null {
     if (typeof window === 'undefined') return null;
 
-    const raw = window.localStorage.getItem(getCampaignMediaStorageKey(campaignId));
+    const raw = readStoredCampaignMediaRaw(campaignId);
     if (!raw) return null;
 
     try {
@@ -289,7 +307,7 @@ export default function CampaignsPage() {
 
     useEffect(() => {
         if (!selectedPageId) return;
-        const stored = window.localStorage.getItem(getPageMediaDraftStorageKey(selectedPageId));
+        const stored = readPageMediaDraftRaw(selectedPageId);
         if (!stored) {
             setCampaignMediaUrl('');
             return;
@@ -665,7 +683,7 @@ export default function CampaignsPage() {
         setMessageMode('freeform');
         setCampaignMediaEnabled(false);
         if (selectedPageId) {
-            setCampaignMediaUrl(window.localStorage.getItem(getPageMediaDraftStorageKey(selectedPageId)) || '');
+            setCampaignMediaUrl(readPageMediaDraftRaw(selectedPageId) || '');
         }
         await Promise.all([fetchContacts('', 1), fetchTags()]);
         fetchTemplates();

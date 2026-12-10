@@ -6,7 +6,7 @@ const { encode } = createRequire(import.meta.url)('next-auth/jwt');
 const receipt = JSON.parse(fs.readFileSync('.vercel/workspace-launch-receipt.json', 'utf8'));
 const db = new pg.Client({ connectionString: process.env.DATABASE_POOLER_URL_5432 || process.env.DATABASE_URL, ssl: { rejectUnauthorized: false }, connectionTimeoutMillis: 15000, query_timeout: 30000 });
 const result = { verified_at: new Date().toISOString(), passed: false, checks: {} };
-const origin = 'https://veosystem.vercel.app', oldDay = '2026-07-09', month = '2026-07';
+const origin = 'https://veoworkspace.vercel.app', oldDay = '2026-07-09', month = '2026-07';
 async function auth(id) { const token = await encode({ secret: process.env.NEXTAUTH_SECRET, maxAge: 600, token: { id } }); return { Cookie: `__Secure-next-auth.session-token=${token}; next-auth.session-token=${token}` }; }
 async function read(query, headers) { const start = Date.now(), response = await fetch(origin + '/api/workspace/calendar?' + new URLSearchParams(query), { headers, signal: AbortSignal.timeout(115000) }); const text = await response.text(); let body; try { body = JSON.parse(text); } catch { throw new Error('Calendar returned a non-JSON response (' + response.status + ')'); } return { status: response.status, body, elapsed_ms: Date.now() - start, bytes: Buffer.byteLength(text) }; }
 try {

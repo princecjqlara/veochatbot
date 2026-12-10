@@ -1,10 +1,10 @@
 # Hourly Meta Ads fetch
 
-The production scheduler now runs on the laptop through [local cron](local-cron.md). It calls `https://veosystem.vercel.app/api/cron/meta-ads-sync` on the schedule in `scripts/local-cron/jobs.json`. Vercel cron definitions remain empty.
+The production scheduler now runs on the laptop through [local cron](local-cron.md). It calls `https://veoworkspace.vercel.app/api/cron/meta-ads-sync` on the schedule in `scripts/local-cron/jobs.json`. Vercel cron definitions remain empty.
 
 `/api/cron/follow-up-automations` remains a compatibility route for older cron-job.org installations and also triggers Meta Ads fetching. Use one scheduler owner. An older external installation, if retained instead of local cron, must receive:
 
-- URL: `https://veosystem.vercel.app/api/cron/follow-up-automations`
+- URL: `https://veoworkspace.vercel.app/api/cron/follow-up-automations`
 - Method: GET
 - Schedule: keep its current recurring cadence
 - Request header: `Authorization: Bearer <production CRON_SECRET>`

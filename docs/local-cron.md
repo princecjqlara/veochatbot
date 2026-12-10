@@ -10,11 +10,11 @@ The laptop must stay awake, connected and signed in for this task to run. Moving
 
 ## Current state
 
-Configuration, credentials and state are private files under `D:\VEO-Local-Cron`. The production website is `https://veosystem.vercel.app`, owned by the `veochatbot-jj5y` project in the new account. On December 3, 2026 the missing production environment was restored and redeployed: both the homepage and `/api/auth/providers` returned **200**. The runner was relinked, verified that cloud cron definitions were empty, and resumed scheduled requests to the new domain.
+Configuration, credentials and state are private files under `D:\VEO-Local-Cron`. The production website is `https://veoworkspace.vercel.app`, owned by the `veoworkspace` project in the new account. On December 3, 2026 the missing production environment was restored and redeployed: both the homepage and `/api/auth/providers` returned **200**. The runner was relinked, verified that cloud cron definitions were empty, and resumed scheduled requests to the new domain.
 
 After the website becomes available, the runner checks the linked project's Vercel cron metadata and verifies that the new domain belongs to that project's production environment. It waits if the repository still links to the previous project, cloud schedules are still enabled, or ownership/scheduler state cannot be verified. Deploy this version's `vercel.json` (with `crons: []`) to remove those definitions, or disable Vercel cron in that project's settings. Changing the local file alone does not remove cron definitions from an older live deployment.
 
-The new Vercel project's production environment should use `NEXTAUTH_URL=https://veosystem.vercel.app` and `PUBLIC_APP_URL=https://veosystem.vercel.app`, with the existing private authentication, database, integration and cron secrets. Inspect its server logs to identify the authentication error before changing credentials. Local development can keep `NEXTAUTH_URL=http://localhost:3000`.
+The new Vercel project's production environment should use `NEXTAUTH_URL=https://veoworkspace.vercel.app` and `PUBLIC_APP_URL=https://veoworkspace.vercel.app`, with the existing private authentication, database, integration and cron secrets. Inspect its server logs to identify the authentication error before changing credentials. Local development can keep `NEXTAUTH_URL=http://localhost:3000`.
 
 ## Commands
 

@@ -4,8 +4,8 @@ import { createHash, timingSafeEqual, randomUUID } from 'node:crypto';
 
 export const ROOT = 'D:/VEO-Production';
 export const repo = path.resolve(import.meta.dirname,'../..');
-export const PUBLIC_ORIGIN = 'https://veosystem.vercel.app';
-export const PROJECT = { projectId:'prj_D7ztWJ7lHN9DDVMRoMCTVtufU1Kl', orgId:'team_56n2OdmCShDhJBkm7QNWay0a', projectName:'veochatbot-jj5y' };
+export const PUBLIC_ORIGIN = 'https://veoworkspace.vercel.app';
+export const PROJECT = { projectId:'prj_8GmyqS08gx4IlSSgblWklshpZ4dJ', orgId:'team_cwwZ5Jh6MlRUnnl40i2AnK2R', projectName:'veoworkspace' };
 export const sha256 = value => createHash('sha256').update(value).digest('hex');
 export async function readJson(file) { return JSON.parse((await fs.readFile(file,'utf8')).replace(/^\uFEFF/,'')); }
 export async function writeJson(file,value) {

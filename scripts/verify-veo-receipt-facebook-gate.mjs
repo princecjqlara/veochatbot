@@ -11,7 +11,7 @@ const { encode } = createRequire(import.meta.url)('next-auth/jwt');
 const launch = JSON.parse(fs.readFileSync('.vercel/workspace-launch-receipt.json', 'utf8'));
 const { connectionString } = assertProjectCredentials(process.env, VEO_TARGET_PROJECT);
 const db = new pg.Client({ connectionString, ssl: { rejectUnauthorized: false }, connectionTimeoutMillis: 15000, query_timeout: 30000 });
-const origin = 'https://veosystem.vercel.app', requestId = randomUUID();
+const origin = 'https://veoworkspace.vercel.app', requestId = randomUUID();
 const result = { at: new Date().toISOString(), passed: false, checks: {}, manual_deliveries: 0 };
 async function counts() {
     return (await db.query(`SELECT (SELECT count(*)::int FROM veo_receipts) receipts,(SELECT count(*)::int FROM veo_photo_objects) photos,

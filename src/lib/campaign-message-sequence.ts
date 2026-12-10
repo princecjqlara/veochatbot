@@ -1,4 +1,13 @@
-const MESSAGE_SEQUENCE_PREFIX = '__TOKKO_MESSAGE_SEQUENCE_V1__';
+// New rows are written with the VEO prefix. Rows saved by the historical build
+// still carry the legacy prefix, so parsing accepts both forever.
+const MESSAGE_SEQUENCE_PREFIX = '__VEO_MESSAGE_SEQUENCE_V1__';
+const LEGACY_MESSAGE_SEQUENCE_PREFIX = '__TOKKO_MESSAGE_SEQUENCE_V1__';
+const MESSAGE_SEQUENCE_PREFIXES = [MESSAGE_SEQUENCE_PREFIX, LEGACY_MESSAGE_SEQUENCE_PREFIX];
+
+function stripMessageSequencePrefix(messageText: string): string | null {
+    const prefix = MESSAGE_SEQUENCE_PREFIXES.find((candidate) => messageText.startsWith(candidate));
+    return prefix ? messageText.slice(prefix.length) : null;
+}
 
 export type CampaignMessagePart = {
     text: string;
@@ -71,12 +80,13 @@ export function parseCampaignMessageParts(messageText: string | null | undefined
         return [];
     }
 
-    if (!messageText.startsWith(MESSAGE_SEQUENCE_PREFIX)) {
+    if (stripMessageSequencePrefix(messageText) === null) {
         return [{ text: messageText }];
     }
 
     try {
-        const parsed = JSON.parse(messageText.slice(MESSAGE_SEQUENCE_PREFIX.length));
+        const serialized = stripMessageSequencePrefix(messageText)!;
+        const parsed = JSON.parse(serialized);
         return normalizeCampaignMessagePartObjects(parsed);
     } catch {
         return [{ text: messageText }];

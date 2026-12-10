@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 const { encode } = createRequire(import.meta.url)('next-auth/jwt');
 const launch = JSON.parse(fs.readFileSync('.vercel/workspace-launch-receipt.json', 'utf8'));
 const db = new pg.Client({ connectionString: process.env.DATABASE_POOLER_URL_5432 || process.env.DATABASE_URL, ssl: { rejectUnauthorized: false }, connectionTimeoutMillis: 15000, query_timeout: 30000 });
-const origin = 'https://veosystem.vercel.app', result = { at: new Date().toISOString(), passed: false, checks: {}, manual_deliveries: 0 };
+const origin = 'https://veoworkspace.vercel.app', result = { at: new Date().toISOString(), passed: false, checks: {}, manual_deliveries: 0 };
 async function auth(id) { return { Cookie: '__Secure-next-auth.session-token=' + await encode({ secret: process.env.NEXTAUTH_SECRET, maxAge: 1800, token: { id } }) }; }
 async function get(path, headers) { const start = Date.now(), r = await fetch(origin + path, { headers, signal: AbortSignal.timeout(115000) }); const b = await r.json(); return { status: r.status, body: b, ms: Date.now() - start }; }
 const nowDay = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);

@@ -8,7 +8,7 @@ const { encode } = createRequire(import.meta.url)('next-auth/jwt');
 const launch = JSON.parse(fs.readFileSync('.vercel/workspace-launch-receipt.json', 'utf8'));
 const db = new pg.Client({ connectionString: process.env.DATABASE_POOLER_URL_5432 || process.env.DATABASE_URL, ssl: { rejectUnauthorized: false }, query_timeout: 30000, connectionTimeoutMillis: 15000 });
 const report = { checked_at: new Date().toISOString(), passed: false, page_checks: [], profile: {}, tags: {}, demographics: {}, errors: [] };
-const origin = 'https://veosystem.vercel.app';
+const origin = 'https://veoworkspace.vercel.app';
 async function request(path, headers, body) { const r = await fetch(origin + path, { method: body ? 'POST' : 'GET', headers: { ...headers, ...(body ? { Origin: origin, 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(115000) }); const b = await r.json(); return { status: r.status, body: b }; }
 try {
     await db.connect();

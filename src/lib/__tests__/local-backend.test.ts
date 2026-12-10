@@ -20,7 +20,7 @@ describe('local backend adapter',()=>{
         const db=createLocalServerClient();expect((await db.rpc('veo_action',{p_actor:'actor'})).error).toBeNull();
         expect(String(fetcher.mock.calls[0][0])).toBe('http://127.0.0.1:54341/rpc/veo_action');
         const signed=await db.storage.from('receipts').createSignedUrl('test.png',60);
-        expect(signed.data?.signedUrl).toBe('https://veosystem.vercel.app/api/local-backend/storage/v1/object/sign/receipts/test.png?token=capability');
+        expect(signed.data?.signedUrl).toBe('https://veoworkspace.vercel.app/api/local-backend/storage/v1/object/sign/receipts/test.png?token=capability');
         await expect(localBackendFetch('https://other.example/api/local-backend/rest/v1/contacts')).rejects.toThrow('unexpected backend origin');
         await expect(localBackendFetch('http://127.0.0.1:54331/rest/v1/contacts')).rejects.toThrow('unexpected backend origin');
     });

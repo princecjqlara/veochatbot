@@ -35,7 +35,7 @@ try {
     assert.equal(storage.public, false);
     await db.query('COMMIT');
     Object.assign(result, { owner_preserved: true, veo_pages: pages.length, archives: archive, legacy_jobs_stopped: stopped, events, private_photos: true });
-    const origin = 'https://veosystem.vercel.app';
+    const origin = 'https://veoworkspace.vercel.app';
     const home = await fetch(origin, { signal: AbortSignal.timeout(20000) });
     assert.equal(home.status, 200);
     let html = await home.text();

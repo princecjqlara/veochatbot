@@ -15,7 +15,7 @@ try{
  if(!u||u.role!=='owner'||!u.active||u.email||u.password_hash||u.is_active)throw Error('Expected restored owner with sign-in still disabled');
  await db.query('UPDATE users SET email=$1,password_hash=$2,is_active=true WHERE id=$3',[email,stored,owner]);
  const check=(await db.query('SELECT password_hash FROM users WHERE id=$1',[owner])).rows[0];if(!await compare(prehash,check.password_hash.slice(11)))throw Error('Owner password verification failed');
- fs.writeFileSync(file,`VEO recovered owner sign-in\n\nEmail: ${email}\nNew password: ${password}\n\nUse this at https://veosystem.vercel.app after the recovery deployment.\nThe old password was unavailable. Set a new password from Profile after signing in.\nOther restored accounts need their emails/passwords configured in Accounts.\n`,{flag:'wx'});
+ fs.writeFileSync(file,`VEO recovered owner sign-in\n\nEmail: ${email}\nNew password: ${password}\n\nUse this at https://veoworkspace.vercel.app after the recovery deployment.\nThe old password was unavailable. Set a new password from Profile after signing in.\nOther restored accounts need their emails/passwords configured in Accounts.\n`,{flag:'wx'});
  await db.query("INSERT INTO veo_audit(tenant_id,actor_id,action,entity_id,after_value,reason) SELECT tenant_id,$1,'owner_recovery_login',$1,jsonb_build_object('email',$2::text,'password_reset',true),'Owner requested fresh database recovery' FROM veo_accounts WHERE user_id=$1",[owner,email]);
  await db.query('COMMIT');console.log(JSON.stringify({ownerIdentityPreserved:true,loginConfigured:true,credentialsFile:file,otherAccountsUnchanged:true}));
 }catch(error){await db.query('ROLLBACK').catch(()=>{});throw error;}finally{await db.end().catch(()=>{});}

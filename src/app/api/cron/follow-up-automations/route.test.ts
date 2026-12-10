@@ -67,12 +67,12 @@ describe('GET /api/cron/follow-up-automations', () => {
         }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
 
         const response = await GET(new Request(
-            'https://veobot.vercel.app/api/cron/follow-up-automations'
+            'https://veoworkspace.vercel.app/api/cron/follow-up-automations'
         ) as NextRequest);
         const body = await response.json();
 
         expect(fetchMock).toHaveBeenCalledWith(
-            new URL('https://veobot.vercel.app/api/cron/campaign-scheduled'),
+            new URL('https://veoworkspace.vercel.app/api/cron/campaign-scheduled'),
             expect.objectContaining({ method: 'GET', cache: 'no-store' })
         );
         expect(body.campaignWorker).toEqual(expect.objectContaining({
@@ -106,7 +106,7 @@ describe('GET /api/cron/follow-up-automations', () => {
         });
 
         await GET(new Request(
-            'https://veobot.vercel.app/api/cron/follow-up-automations'
+            'https://veoworkspace.vercel.app/api/cron/follow-up-automations'
         ) as NextRequest);
 
         expect(callOrder).toEqual(['recovery', 'stages', 'follow-ups', 'campaigns']);
@@ -117,7 +117,7 @@ describe('GET /api/cron/follow-up-automations', () => {
         vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('temporary timeout'));
 
         const response = await GET(new Request(
-            'https://veobot.vercel.app/api/cron/follow-up-automations'
+            'https://veoworkspace.vercel.app/api/cron/follow-up-automations'
         ) as NextRequest);
         const body = await response.json();
 
@@ -132,7 +132,7 @@ describe('GET /api/cron/follow-up-automations', () => {
     it('continues ordinary follow-ups when recovery reads fail', async () => {
         mocks.recoverMissingChatbotMessages.mockRejectedValue(new Error('Meta temporarily unavailable'));
         vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ success: true }));
-        const response = await GET(new Request('https://veobot.vercel.app/api/cron/follow-up-automations') as NextRequest);
+        const response = await GET(new Request('https://veoworkspace.vercel.app/api/cron/follow-up-automations') as NextRequest);
         expect(response.status).toBe(200);
         expect((await response.json()).inboundRecovery.failed).toBe(true);
         expect(mocks.processDueFollowUpAutomationSteps).toHaveBeenCalledTimes(1);

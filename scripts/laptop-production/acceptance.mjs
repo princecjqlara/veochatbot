@@ -7,10 +7,10 @@ import { encode } from 'next-auth/jwt';
 import { ROOT, repo, runtime, client, assertDatabase, assertCluster, digest, writeJson } from './runtime-common.mjs';
 const c=await runtime();if(c.phase!=='migration')throw Error('Acceptance fixture writes are restricted to the inactive migration database');
 const db=client(c),env=parseEnv((await fs.readFile(path.join(repo,'.env.local'),'utf8')).replace(/^\uFEFF/,''));
-const origin='http://127.0.0.1:'+c.appPort,service='http://127.0.0.1:'+c.servicePort,canonical='https://veosystem.vercel.app';
+const origin='http://127.0.0.1:'+c.appPort,service='http://127.0.0.1:'+c.servicePort,canonical='https://veoworkspace.vercel.app';
 const report={at:new Date().toISOString(),passed:false,instance:c.instance,checks:{},sourceWrites:0,customerEventsSent:0,productionSwitched:false};
 const streams=[];
-async function request(endpoint,options={}){return fetch(origin+endpoint,{...options,headers:{host:'veosystem.vercel.app','x-forwarded-host':'veosystem.vercel.app','x-forwarded-proto':'https',...options.headers},redirect:'manual',signal:options.signal||AbortSignal.timeout(30000)});}
+async function request(endpoint,options={}){return fetch(origin+endpoint,{...options,headers:{host:'veoworkspace.vercel.app','x-forwarded-host':'veoworkspace.vercel.app','x-forwarded-proto':'https',...options.headers},redirect:'manual',signal:options.signal||AbortSignal.timeout(30000)});}
 try{
     await db.connect();await assertCluster(db,c);await assertDatabase(db,c);
     for(let i=0;i<60;i++){try{const r=await request('/api/auth/providers');if(r.ok)break;}catch{}if(i===59)throw Error('Application did not become ready');await new Promise(resolve=>setTimeout(resolve,500));}

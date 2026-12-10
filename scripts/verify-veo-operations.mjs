@@ -4,7 +4,7 @@ import pg from 'pg';
 import { createRequire } from 'node:module';
 const { encode } = createRequire(import.meta.url)('next-auth/jwt');
 const receipt = JSON.parse(fs.readFileSync('.vercel/workspace-launch-receipt.json', 'utf8'));
-const origin = 'https://veosystem.vercel.app', day = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+const origin = 'https://veoworkspace.vercel.app', day = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
 const db = new pg.Client({ connectionString: process.env.DATABASE_POOLER_URL_5432 || process.env.DATABASE_URL, ssl: { rejectUnauthorized: false }, connectionTimeoutMillis: 15000, query_timeout: 45000 });
 const result = { verified_at: new Date().toISOString(), checks: {}, passed: false };
 async function headers(id) { const token = await encode({ secret: process.env.NEXTAUTH_SECRET, maxAge: 300, token: { id } }); return { Cookie: `__Secure-next-auth.session-token=${token}; next-auth.session-token=${token}` }; }

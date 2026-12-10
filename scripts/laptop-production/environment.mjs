@@ -14,8 +14,8 @@ export async function environment(c, build = false) {
         VEO_WORKSPACE_ENABLED:'true', VEO_DATABASE_RECOVERY_MODE:'false',
         NEXT_PUBLIC_SUPABASE_URL:'http://127.0.0.1:' + c.restPort, SUPABASE_URL:'http://127.0.0.1:' + c.restPort,
         NEXT_PUBLIC_SUPABASE_ANON_KEY:'local-browser', SUPABASE_ANON_KEY:'local-browser', SUPABASE_SERVICE_ROLE_KEY:'local-server',
-        NEXTAUTH_URL:'https://veosystem.vercel.app', NEXTAUTH_URL_INTERNAL:'http://127.0.0.1:' + c.appPort, PUBLIC_APP_URL:'https://veosystem.vercel.app',
-        FACEBOOK_WEBHOOK_URL:'https://veosystem.vercel.app/api/facebook/webhook',
+        NEXTAUTH_URL:'https://veoworkspace.vercel.app', NEXTAUTH_URL_INTERNAL:'http://127.0.0.1:' + c.appPort, PUBLIC_APP_URL:'https://veoworkspace.vercel.app',
+        FACEBOOK_WEBHOOK_URL:'https://veoworkspace.vercel.app/api/facebook/webhook',
         VEO_EVENT_ARCHIVE_ENABLED:'false', VEO_LAPTOP_ARCHIVE_ENABLED:'false', NEXTAUTH_DEBUG:'false', NODE_ENV:'production',
         NEXT_TELEMETRY_DISABLED:'1', NEXT_FONT_GOOGLE_MOCKED_RESPONSES:path.join(repo, 'scripts/laptop-production/fonts.cjs'),
         NODE_OPTIONS:'--max-old-space-size=' + (build ? '1536' : '768') + ' --require "' + path.join(repo, 'scripts/laptop-production/backend-guard.cjs').replaceAll('\\','/') + '"', UV_THREADPOOL_SIZE:'2' };

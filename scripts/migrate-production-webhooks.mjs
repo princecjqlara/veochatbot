@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { parseEnv } from 'node:util';
 import { createHmac, randomUUID } from 'node:crypto';
-import { repo, PUBLIC_ORIGIN, LEGACY_ORIGIN, readJson, writeJson } from './local-cron/shared.mjs';
+import { repo, PUBLIC_ORIGIN, LEGACY_ORIGINS, readJson, writeJson } from './local-cron/shared.mjs';
 import { verifyDomain } from './local-cron/vercel.mjs';
 
 const args = process.argv.slice(2);
@@ -59,7 +59,7 @@ const before = [];
 for (const app of apps) before.push({ appId: app.id, subscriptions: (await graph(app)).data || [] });
 const plan = before.flatMap((saved, index) => saved.subscriptions.flatMap(subscription => {
     const url = new URL(subscription.callback_url);
-    if (url.origin !== LEGACY_ORIGIN && url.origin !== PUBLIC_ORIGIN) return [];
+    if (!LEGACY_ORIGINS.includes(url.origin) && url.origin !== PUBLIC_ORIGIN) return [];
     if (url.pathname !== apps[index].route || url.search || url.hash) throw Error('Unexpected existing VEO callback path');
     return [{ appId: saved.appId, object: subscription.object, from: subscription.callback_url, to: PUBLIC_ORIGIN + url.pathname, fields: fields(subscription) }];
 }));

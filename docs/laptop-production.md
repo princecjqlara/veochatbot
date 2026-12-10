@@ -1,6 +1,6 @@
 # VEO database and backend on this laptop
 
-The public address remains **https://veosystem.vercel.app**. Vercel hosts the frontend pages and assets. This Windows laptop runs authentication, all API handlers, Facebook webhooks, background jobs, PostgreSQL, private PostgREST, private files and realtime under **D:\VEO-Production**. The isolated pilot under D:\VEO-Local-Test is separate and is stopped.
+The public address remains **https://veoworkspace.vercel.app**. Vercel hosts the frontend pages and assets. This Windows laptop runs authentication, all API handlers, Facebook webhooks, background jobs, PostgreSQL, private PostgREST, private files and realtime under **D:\VEO-Production**. The isolated pilot under D:\VEO-Local-Test is separate and is stopped.
 
 The target request flow is browser → Vercel frontend; `/api/...` → protected HTTPS connection → laptop backend. Page and `/_next/static/...` requests stay on Vercel. Authentication and file URLs use the same public domain. The API routing rules preserve the public host, cookies and raw webhook bodies, and inject a private origin key at Vercel. Database credentials stay on the laptop. Vercel may render a dynamic frontend page; business logic and data access run on the laptop.
 

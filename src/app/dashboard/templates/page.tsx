@@ -29,7 +29,11 @@ type TemplateStatus = {
 };
 
 const SYSTEM_TEMPLATE_NAMES = new Set(UTILITY_TEMPLATES.map((template) => template.name));
-const MEDIA_SAMPLE_STORAGE_KEY = 'tokko:template-media-sample-url';
+// Samples saved by the historical build still sit under the legacy key; new
+// writes use the VEO key and reads fall back to the old one.
+const MEDIA_SAMPLE_STORAGE_KEY = 'veo:template-media-sample-url';
+// eslint-disable-next-line no-restricted-syntax -- historical localStorage data was written under this key
+const LEGACY_MEDIA_SAMPLE_STORAGE_KEY = 'tokko:template-media-sample-url';
 
 function isSystemTemplateName(templateName: string) {
     return SYSTEM_TEMPLATE_NAMES.has(getBaseTemplateName(templateName));
@@ -77,7 +81,7 @@ export default function TemplatesPage() {
     }, []);
 
     useEffect(() => {
-        const stored = window.localStorage.getItem(MEDIA_SAMPLE_STORAGE_KEY);
+        const stored = window.localStorage.getItem(MEDIA_SAMPLE_STORAGE_KEY) ?? window.localStorage.getItem(LEGACY_MEDIA_SAMPLE_STORAGE_KEY);
         if (stored) {
             setMediaSampleUrl(stored);
         }

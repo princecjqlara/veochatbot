@@ -39,7 +39,7 @@ Azshinari, Habi Media Agency, Manawari Studios, Onset Media Agency,
 Salin Media Agency, SAMA KANA MEDIA, Strix Media Agency and Vista Media Agency.
 Their setup remains saved; they must not be presented as ready to receive
 current-app webhook events. The current app's active callback was verified as
-`https://veochatbot.vercel.app/api/facebook/webhook`.
+`https://veoworkspace.vercel.app/api/facebook/webhook`.
 
 Facebook connection setup was removed from this application version. Restoring
 the database does not recreate a Facebook permission grant. These pending Pages

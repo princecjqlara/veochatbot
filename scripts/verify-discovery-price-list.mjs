@@ -5,7 +5,7 @@ import { writeFile } from 'node:fs/promises';
 import { createClient } from '@supabase/supabase-js';
 import { containsCommercialVideoForm } from '../src/lib/chatbot-intake.ts';
 const { encode } = createRequire(import.meta.url)('next-auth/jwt');
-const origin = 'https://veosystem.vercel.app';
+const origin = 'https://veoworkspace.vercel.app';
 const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
 const checked = result => { if (result.error) throw new Error(result.error.message); return result.data; };
 const before = checked(await db.from('chatbot_configs').select('*').order('page_id'));

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import pg from 'pg';
 const { encode } = createRequire(import.meta.url)('next-auth/jwt');
-const base = process.argv.find(arg => arg.startsWith('--base='))?.slice(7) || 'https://veosystem.vercel.app';
+const base = process.argv.find(arg => arg.startsWith('--base='))?.slice(7) || 'https://veoworkspace.vercel.app';
 const db = new pg.Client({ connectionString: process.env.DATABASE_POOLER_URL_5432 || process.env.DATABASE_URL, ssl: { rejectUnauthorized: false }, connectionTimeoutMillis: 15000 });
 const receipt = { at: new Date().toISOString(), base, financial_writes: 0, attribution_changes: 0, checks: [] };
 try {

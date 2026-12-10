@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { authOptions } from '@/lib/auth';
 import { getSessionFromRequest } from '@/lib/get-session';
+import { facebookAppConfiguration } from '@/lib/facebook-app-config';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,30 +29,22 @@ export async function GET(request: NextRequest) {
 
         const nextAuthUrl = process.env.NEXTAUTH_URL || 'NOT SET';
         const callbackUrl = `${nextAuthUrl}/api/auth/callback/facebook`;
-        
-        // Build the authorization URL that NextAuth would use
-        const authUrl = new URL(`https://www.facebook.com/v18.0/dialog/oauth`);
-        authUrl.searchParams.set('client_id', process.env.FACEBOOK_CLIENT_ID || 'NOT SET');
-        authUrl.searchParams.set('redirect_uri', callbackUrl);
-        authUrl.searchParams.set('scope', 'email,public_profile,pages_show_list,pages_read_engagement,pages_manage_metadata,pages_read_user_content,pages_manage_posts,pages_manage_engagement,pages_messaging,pages_utility_messaging,business_management');
-        authUrl.searchParams.set('response_type', 'code');
-        authUrl.searchParams.set('state', 'test-state');
+        const appConfig = facebookAppConfiguration();
 
         return NextResponse.json({
             success: true,
             config: {
-                client_id_set: !!process.env.FACEBOOK_CLIENT_ID,
+                ...appConfig,
                 client_secret_set: !!process.env.FACEBOOK_CLIENT_SECRET,
                 nextauth_url_set: !!process.env.NEXTAUTH_URL,
                 nextauth_url: nextAuthUrl,
                 callback_url: callbackUrl,
-                facebook_oauth_url: authUrl.toString(),
                 required_redirect_uri: callbackUrl,
                 instructions: {
-                    step1: 'Go to Facebook App Settings',
-                    step2: 'Add this EXACT URL to "Valid OAuth Redirect URIs":',
+                    step1: 'Open the VEO Meta app settings, not the separate partner app.',
+                    step2: 'Add this EXACT URL to Valid OAuth Redirect URIs:',
                     redirect_uri: callbackUrl,
-                    step3: 'Save and wait 2-3 minutes',
+                    step3: 'Confirm FACEBOOK_CLIENT_ID is the VEO primary app ID shown above.',
                     step4: 'Try signing in again'
                 }
             }

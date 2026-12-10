@@ -3,11 +3,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseAdmin } from './supabase';
 import { FACEBOOK_PERMISSION_SCOPE } from './facebook-permissions';
 import { retainWorkspaceAdsGrant } from './veo-ads-authorization';
+import { getVeoFacebookClientId } from './facebook-app-config';
 import { checkedPageResult, decryptPageGrant, encryptPageGrant, PageSetupError, PAGE_AUTH_COOKIE, pageSetupResponse, readPageGrantCookie, requirePageOwner, setPageGrantCookie } from './veo-page-connections';
 
 export const FACEBOOK_PAGE_GRAPH = 'https://graph.facebook.com/v21.0';
 export const pageCallbackUrl = (request: NextRequest) => new URL('/api/auth/callback/facebook', request.nextUrl.origin).toString();
-export const pageAuthorizationConfigured = () => !!(process.env.FACEBOOK_CLIENT_ID && process.env.FACEBOOK_CLIENT_SECRET && process.env.NEXTAUTH_SECRET);
+export const pageAuthorizationConfigured = () => { try { getVeoFacebookClientId(); return !!(process.env.FACEBOOK_CLIENT_SECRET && process.env.NEXTAUTH_SECRET); } catch { return false; } };
 
 /** Return safe errors only; Graph responses can contain private credentials. */
 export async function pageGraph(path: string, token?: string, options: { body?: URLSearchParams; params?: URLSearchParams; timeout?: number } = {}): Promise<any> {
@@ -27,8 +28,9 @@ export async function pageGraph(path: string, token?: string, options: { body?: 
 }
 export async function verifyPageTokenApp(token: string) {
     if (!pageAuthorizationConfigured()) throw new PageSetupError('Facebook Page setup is not configured on this server.', 503, 'SETUP_UNAVAILABLE');
-    const result = await pageGraph('debug_token?' + new URLSearchParams({ input_token: token }), `${process.env.FACEBOOK_CLIENT_ID}|${process.env.FACEBOOK_CLIENT_SECRET}`);
-    if (result.data?.is_valid !== true || String(result.data.app_id) !== process.env.FACEBOOK_CLIENT_ID ||
+    const clientId = getVeoFacebookClientId();
+    const result = await pageGraph('debug_token?' + new URLSearchParams({ input_token: token }), `${clientId}|${process.env.FACEBOOK_CLIENT_SECRET}`);
+    if (result.data?.is_valid !== true || String(result.data.app_id) !== clientId ||
         result.data.expires_at && result.data.expires_at * 1000 <= Date.now()) throw new PageSetupError('Use a valid Page access token issued for this workspace’s Facebook app.', 409, 'FACEBOOK_APP_MISMATCH');
 }
 export async function readFacebookPageGrant(request: NextRequest, actor: string, db = getSupabaseAdmin(), tenantId?: string) {
@@ -52,8 +54,9 @@ export async function beginFacebookPageAuthorization(request: NextRequest, purpo
     checkedPageResult(await getSupabaseAdmin().from('veo_page_authorizations').upsert({ id, actor_id: scope.user_id, tenant_id: scope.tenant_id,
         state_hash: createHash('sha256').update(state).digest('hex'), state_used_at: null, token_ciphertext: null,
         expires_at: new Date(Date.now() + 600000).toISOString(), created_at: new Date().toISOString() }, { onConflict: 'actor_id' }));
+    const clientId = getVeoFacebookClientId();
     const url = new URL('https://www.facebook.com/v21.0/dialog/oauth');
-    url.search = new URLSearchParams({ client_id: process.env.FACEBOOK_CLIENT_ID!, redirect_uri: pageCallbackUrl(request), state, response_type: 'code', scope: purpose === 'ads' ? 'ads_read,business_management,pages_show_list' : FACEBOOK_PERMISSION_SCOPE, auth_type: 'rerequest' }).toString();
+    url.search = new URLSearchParams({ client_id: clientId, redirect_uri: pageCallbackUrl(request), state, response_type: 'code', scope: purpose === 'ads' ? 'ads_read,business_management,pages_show_list' : FACEBOOK_PERMISSION_SCOPE, auth_type: 'rerequest' }).toString();
     const response = pageSetupResponse({ authorizationUrl: url.toString() });
     setPageGrantCookie(response, request, scope.user_id, id, 600);
     return response;
@@ -71,7 +74,8 @@ export async function finishFacebookPageAuthorization(request: NextRequest) {
         if (claimed !== true) throw new PageSetupError('Start Facebook authorization again.', 400, 'INVALID_STATE');
         if (request.nextUrl.searchParams.has('error')) throw new PageSetupError('Facebook authorization was cancelled.', 400, 'AUTHORIZATION_CANCELLED');
         if (!code || code.length > 4096) throw new PageSetupError('Facebook did not supply an authorization code.', 400, 'INVALID_STATE');
-        const token = await pageGraph('oauth/access_token', undefined, { body: new URLSearchParams({ client_id: process.env.FACEBOOK_CLIENT_ID!, client_secret: process.env.FACEBOOK_CLIENT_SECRET!, redirect_uri: pageCallbackUrl(request), code }) });
+        const clientId = getVeoFacebookClientId();
+        const token = await pageGraph('oauth/access_token', undefined, { body: new URLSearchParams({ client_id: clientId, client_secret: process.env.FACEBOOK_CLIENT_SECRET!, redirect_uri: pageCallbackUrl(request), code }) });
         if (typeof token.access_token !== 'string' || !token.access_token || token.access_token.length > 8192) throw new PageSetupError('Facebook did not supply a usable authorization.', 409);
         // A short-lived grant supports Page selection; it never changes app identity.
         await requirePageOwner(request);
@@ -106,9 +110,10 @@ export async function finishFacebookPageAuthorization(request: NextRequest) {
 }
 
 async function finishWorkspaceAdsGrant(db: any, actor: string, token: string) {
+    const clientId = getVeoFacebookClientId();
     return retainWorkspaceAdsGrant(db, actor, token, value => pageGraph('oauth/access_token', undefined, { params: new URLSearchParams({
-        grant_type: 'fb_exchange_token', client_id: process.env.FACEBOOK_CLIENT_ID!, client_secret: process.env.FACEBOOK_CLIENT_SECRET!, fb_exchange_token: value
-    }) }), value => pageGraph('debug_token', `${process.env.FACEBOOK_CLIENT_ID}|${process.env.FACEBOOK_CLIENT_SECRET}`, { params: new URLSearchParams({ input_token: value }) }));
+        grant_type: 'fb_exchange_token', client_id: clientId, client_secret: process.env.FACEBOOK_CLIENT_SECRET!, fb_exchange_token: value
+    }) }), value => pageGraph('debug_token', `${clientId}|${process.env.FACEBOOK_CLIENT_SECRET}`, { params: new URLSearchParams({ input_token: value }) }));
 }
 /** Retry the retained encrypted grant; OAuth codes and one-use state are never replayed. */
 export async function recoverFacebookAdsAuthorization(request: NextRequest) {

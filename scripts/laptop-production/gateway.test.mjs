@@ -47,7 +47,7 @@ describe('production laptop origin gateway',()=>{
     });
     it('strips private credentials and forged middleware headers, and fixes the public host',async()=>{
         const response=await request('/api/workspace/contacts',{headers:{'x-pilot-control':'attack','x-veo-local-instance':'attack','x-forwarded-host':'attacker.invalid','x-forwarded-proto':'http','x-forwarded-for':'1.2.3.4',forwarded:'host=evil','x-middleware-subrequest':'middleware','x-invoke-path':'/admin'}});
-        const result=await response.json();expect(result.headers.host).toBe('veosystem.vercel.app');expect(result.headers['x-forwarded-host']).toBe('veosystem.vercel.app');expect(result.headers['x-forwarded-proto']).toBe('https');
+        const result=await response.json();expect(result.headers.host).toBe('veoworkspace.vercel.app');expect(result.headers['x-forwarded-host']).toBe('veoworkspace.vercel.app');expect(result.headers['x-forwarded-proto']).toBe('https');
         for(const name of ['x-veo-origin-secret','x-pilot-control','x-veo-local-instance','x-forwarded-for','forwarded','x-middleware-subrequest','x-invoke-path'])expect(result.headers[name]).toBeUndefined();
     });
     it('does not cache authenticated responses and preserves both secure cookies',async()=>{
@@ -96,7 +96,7 @@ describe('Vercel routing artifact',()=>{
             {version:3,routes:[{handle:'filesystem'}],crons:[{path:'/api/cron/job',schedule:'* * * * *'}]}])expect(()=>buildEdgeConfig(c,frontend)).toThrow();
     });
     it('refuses test tunnels, insecure origins, routing loops and upstream credentials',()=>{
-        for(const value of ['http://origin.example.com','https://temp.trycloudflare.com','https://veosystem.vercel.app','https://u:p@origin.example.com','https://origin.example.com/path','https://127.0.0.1'])expect(()=>tunnelOrigin(value)).toThrow();
+        for(const value of ['http://origin.example.com','https://temp.trycloudflare.com','https://veoworkspace.vercel.app','https://u:p@origin.example.com','https://origin.example.com/path','https://127.0.0.1'])expect(()=>tunnelOrigin(value)).toThrow();
         expect(()=>validateConfig({...c,appOrigin:'http://production.example.com:3220'})).toThrow();
     });
 });

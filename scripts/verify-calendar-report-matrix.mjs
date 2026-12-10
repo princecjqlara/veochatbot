@@ -1,5 +1,5 @@
 import fs from'node:fs';import assert from'node:assert/strict';import pg from'pg';import{createRequire}from'node:module';
-const{encode}=createRequire(import.meta.url)('next-auth/jwt'),base=process.argv.find(v=>v.startsWith('--base='))?.slice(7)||'https://veosystem.vercel.app';
+const{encode}=createRequire(import.meta.url)('next-auth/jwt'),base=process.argv.find(v=>v.startsWith('--base='))?.slice(7)||'https://veoworkspace.vercel.app';
 const db=new pg.Client({connectionString:process.env.DATABASE_POOLER_URL_5432||process.env.DATABASE_URL,ssl:{rejectUnauthorized:false},query_timeout:120000});
 const receipt={base,checks:[],financial_records_created:0,customer_messages_sent:0,results:[]};
 const flush=()=>fs.writeFileSync('.vercel/calendar-report-matrix-'+(new URL(base).hostname==='localhost'?'local':'production')+'.json',JSON.stringify(receipt,null,2));

@@ -1,7 +1,7 @@
 export const localProductionEnabled = () => process.env.VEO_LOCAL_BACKEND === 'true';
 export function localEndpoints() {
     return localProductionEnabled()
-        ? { restOrigin:'http://127.0.0.1:54341', serviceOrigin:'http://127.0.0.1:54342', appOrigin:'http://127.0.0.1:3220', publicOrigin:'https://veosystem.vercel.app', prefix:'/api/local-backend' }
+        ? { restOrigin:'http://127.0.0.1:54341', serviceOrigin:'http://127.0.0.1:54342', appOrigin:'http://127.0.0.1:3220', publicOrigin:'https://veoworkspace.vercel.app', prefix:'/api/local-backend' }
         : { restOrigin:'http://127.0.0.1:54331', serviceOrigin:'http://127.0.0.1:54332', appOrigin:'http://127.0.0.1:3210', publicOrigin:'http://127.0.0.1:3210', prefix:'/api/local-test' };
 }
 export function localIdentity() {
