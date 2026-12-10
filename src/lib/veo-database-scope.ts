@@ -1,5 +1,5 @@
 export const VEO_DATABASE_PROJECT='vhtbmdizugnxkgocmruq';
-const approvedProjects=[VEO_DATABASE_PROJECT,'mjuluaqrvbnycisnarzi'];
+const approvedProjects=[VEO_DATABASE_PROJECT,'mjuluaqrvbnycisnarzi','fxjqwcqeyjfrfnkavjqc'];
 export function assertVeoDatabaseUrl(url:string):void {
     const hostname=new URL(url).hostname;
     if(hostname==='pnhzpeyzpwsmwcuafgpw.supabase.co')throw new Error('The former shared database is disabled for VeoBot.');
