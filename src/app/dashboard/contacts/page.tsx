@@ -999,6 +999,7 @@ export default function ContactsPage() {
             );
         } else {
             window.localStorage.removeItem(getContactMediaDraftStorageKey(selectedPageId));
+            window.localStorage.removeItem(`${LEGACY_CONTACT_MEDIA_DRAFT_STORAGE_PREFIX}${selectedPageId}`);
         }
     };
 

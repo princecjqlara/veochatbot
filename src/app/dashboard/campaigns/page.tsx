@@ -536,6 +536,7 @@ export default function CampaignsPage() {
                 );
             } else {
                 window.localStorage.removeItem(getPageMediaDraftStorageKey(selectedPageId));
+                window.localStorage.removeItem(`${LEGACY_PAGE_MEDIA_DRAFT_STORAGE_PREFIX}${selectedPageId}`);
             }
         }
     };

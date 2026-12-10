@@ -229,42 +229,9 @@ src/
 
 ## Deployment
 
-### Vercel Deployment
+Production runs at https://veoworkspace.vercel.app. The Vercel project `veoworkspace` deploys the `main` branch of `princecjqlara/veochatbot`. The dashboard uses VEO account sign-in. Page connections use the primary VEO Meta app, ID `1303511521581652`.
 
-1. Push your code to GitHub (already done)
-2. Go to [Vercel](https://vercel.com) and sign in with GitHub
-3. Click "New Project" and import your repository: `princecjqlara/veochatbot`
-4. Configure environment variables in Vercel dashboard:
-   - `NEXTAUTH_URL` - Your Vercel deployment URL (e.g., `https://your-app.vercel.app`)
-   - `NEXTAUTH_SECRET` - Generate a random secret
-   - `FACEBOOK_CLIENT_ID` - Your Facebook App ID
-   - `FACEBOOK_CLIENT_SECRET` - Your Facebook App Secret
-   - `FACEBOOK_APP_SECRET` - Your Facebook App Secret
-   - `NEXT_PUBLIC_SUPABASE_URL` - Your Supabase project URL
-   - `NEXT_PUBLIC_SUPABASE_ANON_KEY` - Your Supabase anon key
-   - `SUPABASE_SERVICE_ROLE_KEY` - Your Supabase service role key
-
-5. Update Facebook App settings:
-   - Add your Vercel URL to Facebook App redirect URIs:
-     - `https://your-app.vercel.app/api/auth/callback/facebook`
-   - Update webhook URL to:
-     - `https://your-app.vercel.app/api/facebook/webhook`
-
-6. Deploy! Vercel will automatically build and deploy your app.
-
-### cron-jobs.org Setup
-
-Vercel Cron is not used. Configure cron jobs in [cron-jobs.org](https://cron-jobs.org) to call the deployed API routes:
-
-- Contact/name sync, every 30 minutes: `https://your-app.vercel.app/api/cron/sync`
-- Scheduled campaigns, every minute: `https://your-app.vercel.app/api/cron/campaign-scheduled`
-- Loop campaigns, every minute: `https://your-app.vercel.app/api/cron/campaign-loop`
-- Follow-up automations, every minute: `https://your-app.vercel.app/api/cron/follow-up-automations`
-- Conversation export worker, every minute: `https://your-app.vercel.app/api/cron/exports`
-
-Use `GET` requests. These cron routes do not require a cron secret.
-
-**Note:** The `vercel.json` file is configured with extended function timeouts (5 minutes) for sync operations, but does not define Vercel Cron schedules.
+See [production domain configuration](docs/production-domain.md) for authentication and webhook URLs and [local cron setup](docs/local-cron.md) for scheduled jobs.
 
 ## License
 
