@@ -57,3 +57,23 @@ export async function acknowledgeBrowserArchive(actor: string, id: string) {
         });
     } finally { db.close(); }
 }
+
+export async function readCalendarPackets(actor: string, visit: (packet: BrowserArchivePacket) => Promise<void>) {
+    const db = await openArchive(actor + ':calendar');
+    try {
+        const keys: IDBValidKey[] = await new Promise((resolve,reject) => {
+            const req = db.transaction('archives').objectStore('archives').getAllKeys();
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+        });
+        for (const key of keys) {
+            const bytes: ArrayBuffer = await new Promise((resolve,reject) => {
+                const req = db.transaction('archives').objectStore('archives').get(key);
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error);
+            });
+            await visit({id:String(key),bytes});
+        }
+        return keys.length;
+    } finally { db.close(); }
+}
