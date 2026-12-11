@@ -36,6 +36,9 @@
     ],
     "exclude": [
         "node_modules",
-        ".worktrees"
+        ".worktrees",
+        ".vercel",
+        ".next-laptop-production",
+        ".next-local-test"
     ]
 }

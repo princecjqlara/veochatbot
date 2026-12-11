@@ -9,8 +9,16 @@ export async function middleware(request: NextRequest) {
         if (path.startsWith('/api/local-test/') || path === '/local-test') return NextResponse.json({ error:'Unavailable' }, { status:404 });
         if (path.startsWith('/api/local-backend/')) return NextResponse.next(); // Routes verify the signed capability or current session.
     }
+    if (process.env.VEO_LOCAL_TEST === 'true') {
+        if (!['127.0.0.1','localhost'].includes(request.nextUrl.hostname)) return NextResponse.json({ error: 'Loopback local test required' }, { status: 403 });
+        if (path.startsWith('/api/cron/') || path.startsWith('/api/facebook/') || path.startsWith('/api/telegram/'))
+            return NextResponse.json({ error: 'External integrations and scheduled jobs are disabled in the local pilot', code: 'LOCAL_TEST_DISABLED' }, { status: 409 });
+        if (path.startsWith('/api/local-test/')) return NextResponse.next(); // Each local route checks its own session/capability.
+    }
     if (process.env.VEO_DATABASE_RECOVERY_MODE === 'true') {
-        const safeAuth = ['/api/auth/providers', '/api/auth/csrf', '/api/auth/signout'].includes(path);
+        // The coordinator verifies auth and applies recovery/pause rules to
+        // each enclosed job. Its GET capability probe never touches data.
+        const safeAuth = ['/api/auth/providers', '/api/auth/csrf', '/api/auth/signout', '/api/cron/coordinator'].includes(path);
         // Verification is read-free; event ingestion writes to the same database
         // that needs disk headroom to finish recovery. Return 503 before it runs.
         const webhookVerification = path === '/api/facebook/webhook' && request.method === 'GET' && process.env.VEO_WORKSPACE_ENABLED === 'true';
@@ -25,7 +33,7 @@ export async function middleware(request: NextRequest) {
         }
     }
     const backgroundResumeAt = Date.parse(process.env.VEO_BACKGROUND_PAUSED_UNTIL || '');
-    if (path.startsWith('/api/cron/') && path !== '/api/cron/receipt-photos' && Number.isFinite(backgroundResumeAt) && backgroundResumeAt > Date.now()) {
+    if (path.startsWith('/api/cron/') && path !== '/api/cron/receipt-photos' && path !== '/api/cron/coordinator' && Number.isFinite(backgroundResumeAt) && backgroundResumeAt > Date.now()) {
         if (!process.env.CRON_SECRET || request.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
         return NextResponse.json({ ok: false, skipped: true, reason: 'temporary_background_pause', resumes_at: new Date(backgroundResumeAt).toISOString() },
             { status: 503, headers: { 'Cache-Control': 'no-store', 'Retry-After': String(Math.min(60, Math.max(1, Math.ceil((backgroundResumeAt - Date.now()) / 1000)))) } });
@@ -35,7 +43,11 @@ export async function middleware(request: NextRequest) {
     if (/^\/api\/chatbot-media\/[a-f0-9-]{36}$/i.test(path) && request.nextUrl.searchParams.has('token')) return NextResponse.next(); // Route verifies a short-lived, asset-bound signature.
     if (path.startsWith('/api/auth/') || ['/api/facebook/webhook', '/api/facebook/partner-webhook', '/api/telegram/webhook', '/api/workspace/handoff'].includes(path)) return NextResponse.next();
     if (path.startsWith('/api/cron/')) {
-        if (!process.env.CRON_SECRET || request.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+        // cron-jobs.org calls the five public recurring routes without a secret.
+        // Every other cron path still requires the Bearer CRON_SECRET.
+        if (!/^\/api\/cron\/(sync|campaign-scheduled|campaign-loop|follow-up-automations|exports)$/.test(path)) {
+            if (!process.env.CRON_SECRET || request.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+        }
         return NextResponse.next();
     }
     if (/^\/api\/(test-|check-oauth)/.test(path)) return NextResponse.json({ error: 'Unavailable' }, { status: 404 });

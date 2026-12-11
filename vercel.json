@@ -5,7 +5,9 @@
   "framework": "nextjs",
   "crons": [],
   "functions": {
+    "src/app/api/cron/coordinator/route.ts": { "maxDuration": 300 },
     "src/app/api/cron/receipt-photos/route.ts": { "maxDuration": 60 },
+    "src/app/api/cron/event-archives/route.ts": { "maxDuration": 60 },
     "src/app/api/cron/workspace/route.ts": { "maxDuration": 300 },
     "src/app/api/cron/workspace-events/route.ts": { "maxDuration": 180 },
     "src/app/api/cron/contact-identities/route.ts": { "maxDuration": 60 },

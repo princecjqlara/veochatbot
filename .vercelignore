@@ -1,0 +1,11 @@
+# Local runtime builds and credentials are never deployment source.
+.env
+.env*.local
+.vercel
+.next
+.next-*
+.worktrees
+node_modules
+.git
+supabase/.temp
+*.tsbuildinfo

@@ -51,9 +51,17 @@ describe('GET /api/cron/follow-up-automations', () => {
         expect(response.status).toBe(200);expect((await response.json()).meta_ads).toMatchObject({accepted:true,interval_minutes:60,trigger:'existing_follow_up_cron'});
         expect(mocks.ads).toHaveBeenCalledOnce();expect(mocks.wait).toHaveBeenCalledOnce();expect(mocks.processDueFollowUpAutomationSteps).toHaveBeenCalledOnce();expect(mocks.processDueChatbotFollowUps).toHaveBeenCalledOnce();
     });
-    it('rejects an unauthorized existing-cron invocation before any ads or message work',async()=>{
+    it('runs without a secret for cron-jobs.org and skips only the authenticated ads piggyback',async()=>{
         vi.stubEnv('VEO_WORKSPACE_ENABLED','true');vi.stubEnv('CRON_SECRET','private-cron');
-        expect((await GET(new Request('https://veo.test/api/cron/follow-up-automations') as NextRequest)).status).toBe(401);expect(mocks.ads).not.toHaveBeenCalled();expect(mocks.processDueFollowUpAutomationSteps).not.toHaveBeenCalled();
+        const response=await GET(new Request('https://veo.test/api/cron/follow-up-automations') as NextRequest);
+        expect(response.status).toBe(200);expect((await response.json()).meta_ads).toMatchObject({skipped:true,reason:'cron_secret_required'});
+        expect(mocks.ads).not.toHaveBeenCalled();expect(mocks.processDueFollowUpAutomationSteps).toHaveBeenCalledOnce();expect(mocks.processDueChatbotFollowUps).toHaveBeenCalledOnce();
+    });
+    it('keeps the ads piggyback authenticated with the Bearer secret',async()=>{
+        vi.stubEnv('VEO_WORKSPACE_ENABLED','true');vi.stubEnv('CRON_SECRET','private-cron');
+        const response=await GET(new Request('https://veo.test/api/cron/follow-up-automations',{headers:{Authorization:'Bearer private-cron'}}) as NextRequest);
+        expect(response.status).toBe(200);expect((await response.json()).meta_ads).toMatchObject({accepted:true});
+        expect(mocks.ads).toHaveBeenCalledOnce();
     });
     it('keeps ordinary follow-ups working when ads coordination fails',async()=>{
         vi.stubEnv('VEO_WORKSPACE_ENABLED','true');vi.stubEnv('CRON_SECRET','private-cron');mocks.ads.mockRejectedValue(Error('Ads database unavailable'));vi.spyOn(globalThis,'fetch').mockResolvedValue(Response.json({success:true}));

@@ -11,7 +11,7 @@ export function useHourlyReportRefresh(refresh: () => unknown | Promise<unknown>
         if (!enabled || typeof document === 'undefined' || typeof window === 'undefined') return;
         let checked = Date.now(), running = false, disposed = false;
         const tick = async () => {
-            if (disposed || document.hidden || running || Date.now() - checked < HOURLY_REPORT_REFRESH_MS) return;
+            if (disposed || document.hidden || (typeof navigator !== 'undefined' && navigator.onLine === false) || running || Date.now() - checked < HOURLY_REPORT_REFRESH_MS) return;
             checked = Date.now(); running = true;
             try { await latest.current(); }
             catch { /* The report owns its error state; retry on the next hour. */ }

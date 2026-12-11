@@ -19,7 +19,10 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
     if (process.env.VEO_WORKSPACE_ENABLED === 'true' && process.env.VEO_CHATBOT_ENABLED !== 'true') {
-        return NextResponse.json({ success: true, skipped: true, reason: 'workspace_mode' });
+        // Recheck a disabled feature periodically without spending a function
+        // invocation every minute. Enabled follow-ups retain their minute tick.
+        return NextResponse.json({ success: true, skipped: true, reason: 'workspace_mode' },
+            { headers: { 'Retry-After': '300', 'Cache-Control': 'no-store' } });
     }
     const db = getSupabaseAdmin();
     try {

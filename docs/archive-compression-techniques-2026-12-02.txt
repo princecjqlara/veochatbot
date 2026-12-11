@@ -1,0 +1,88 @@
+Lossless compression techniques: local backup comparison
+2 December 2026
+
+Compression is useful and already installed for completed-event archives.
+The earlier zero-saving result applied to the particular native PostgreSQL
+storage settings tested, not to compression in general.
+
+This comparison used the existing verified local snapshot: 2,517 complete
+records across 28 gzip archives, totaling 1,076,378 uncompressed JSON bytes.
+It is an older snapshot, not a fresh download of the currently committed files.
+Source files were verified before the experiment and were never overwritten.
+
+With the same existing file boundaries:
+
+  Method                     Compressed bytes   Reduction from original JSON
+  Fast gzip, level 1              257,626                    76.07%
+  Gzip, level 3                   251,775                    76.61%
+  Gzip, level 6                   240,267                    77.68%
+  Brotli, quality 1               251,980                    76.59%
+  Brotli, quality 4               236,724                    78.01%
+  Brotli, quality 6               227,817                    78.83%
+  Raw deflate, level 1            257,122                    76.11%
+  Raw deflate with dictionary     255,314*                   76.28%*
+
+* Dictionary-inclusive bytes include the 315-byte public-schema dictionary
+once. The raw compressed stream is 254,999 bytes. No customer content was
+retained in the dictionary. Raw deflate has no gzip wrapper, so archive format
+and checksum/version metadata would remain necessary in a deployment.
+
+Brotli quality 4 is 8.11% smaller than current gzip output; quality 6 is 11.57%
+smaller. That is about 20.9 KB or 29.8 KB per copy on this snapshot, not another
+78% saving over gzip. Rewriting both existing copies would save only about
+0.042 MB or 0.060 MB here, before any changed metadata. No such rewrite ran.
+
+A second hypothetical layout combined same-tenant/Page records into at most
+250-row, 256 KiB chunks. This produced 15 chunks containing exactly the same
+records and bytes, compared with the original 28 files. Fast gzip occupied
+253,707 bytes, Brotli quality 4 occupied 232,793 and quality 6 occupied 223,671.
+This layout illustrates future fuller batches; existing archive pointer/file
+boundaries cannot be changed without safely updating their exact identities.
+
+Every method restored every original byte and SHA-256 identically on every
+trial. Compression runs serially with asynchronous Node APIs. Each method has
+one warm-up and three measured passes. Local timings varied substantially,
+including threadpool/event-loop delay; no hosted CPU or latency improvement
+is established. Brotli uses a bounded 18-bit window in these tests. Heap/RSS
+peak memory was not measured, so this is not a production memory guarantee.
+
+Zstandard with a trained dictionary is another credible lossless candidate
+for small structured records. This local Node 22.14 runtime has no native
+zstdCompress function, so Zstandard was not benchmarked. No new runtime or
+compression dependency was installed. A compatible implementation and measured
+decode limits would need testing before choosing it for this application.
+
+Practical choice
+
+Keep fast gzip for the currently deployed codec. It already captures most of
+the available archive-byte reduction with tested reader/restore support.
+Brotli quality 4 is a candidate for future cold archives after a codec-version
+migration, coexistence with old gzip files, bounded decompression, full source
+verification and complete restore coverage. Do not overwrite committed files
+or remove source/replay keys solely because a compressor produced a small file.
+
+Large database savings require selecting safely archived historical records
+and retaining their exact searchable replay keys. Stronger compression of
+objects already outside PostgreSQL does not shrink the database's live rows
+or indexes. Historical archive-byte percentages are not whole-database savings.
+Live processing and reports should not have to decompress complete history.
+
+This experiment used zero production connections, Vercel invocations or Storage
+requests and made zero production changes. No raw records were exported.
+Only aggregate output was saved to the ignored local receipt directory.
+
+Reproduce:
+  node scripts/research-archive-codecs-local.mjs
+
+Receipt:
+  .vercel/storage-next-20261202/archive-codecs-local.json
+
+Primary documentation:
+  https://nodejs.org/download/release/v22.14.0/docs/api/zlib.html
+  https://meta.github.io/zstd/
+  https://www.postgresql.org/docs/17/storage-toast.html
+
+Follow-up implementation and Zstandard tests:
+  stronger-archive-compression-2026-12-02.txt
+The later work tests the reference Zstandard CLI and a synthetic dictionary,
+and adds a compatible level-3 gzip option to supervised local archiving.

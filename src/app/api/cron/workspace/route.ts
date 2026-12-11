@@ -1,12 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabase';
-import { processWorkspaceEvents } from '@/lib/veo-events';
-import { POST as processFacebookWebhook } from '@/app/api/facebook/webhook/route';
 import { syncTelegramWorkforce } from '@/lib/veo-telegram-sync';
 import { refreshPageBudgets } from '@/lib/veo-budget';
 import { processJevInterruptionReviews } from '@/lib/veo-jev-review';
 import { processVeoSourceJobs } from '@/lib/veo-source-jobs';
-import { cleanupWorkspacePhotos } from '@/lib/veo-photo-cleanup';
 import { runBackgroundJob } from '@/lib/background-run';
 import { queueReceiptDeletions } from '@/lib/veo-receipt-deletion';
 import { requireCapacityForMaintenance, requireStorageForOptionalWork } from '@/lib/veo-storage-health';
@@ -29,13 +26,12 @@ async function processWorkspace(request: NextRequest) {
     const db = getSupabaseAdmin();
     const startedAt = Date.now();
     try {
-        // Editor eligibility must refresh even if unrelated receipt cleanup
-        // or salary maintenance fails. A failed sync must also let cleanup run.
+        // Editor eligibility and delivery continue independently of salary
+        // upkeep. The dedicated receipt-photos job owns global expiry sweeps.
         let integration: any = { retry: true };
         try { integration = await syncTelegramWorkforce(); } catch { /* The next scheduled run retries. */ }
         // Expiry is enforced independently of delivery. A failed deletion remains visible and retries.
         const receiptDeletion = await queueReceiptDeletions(db);
-        await cleanupWorkspacePhotos(db);
         let disciplineRetry = false;
         try { const discipline = await db.rpc('veo_refresh_all_discipline');disciplineRetry = !!discipline.error; }
         catch { disciplineRetry = true; }
@@ -77,9 +73,9 @@ async function processWorkspace(request: NextRequest) {
             try { await processJevInterruptionReviews({ limit: 1, timeBudgetMs: 20000 }); } catch { /* Keep the bot paused and retry independently of editor dispatch. */ }
             try { await refreshPageBudgets(); } catch { budgetRetry = true; }
         }
-        // The independent workspace-events worker continues live collection.
-        // Avoid a second bulk drain while the database is recovering.
-        const processed = optionalWorkPaused ? 0 : await processWorkspaceEvents(processFacebookWebhook, request.nextUrl.origin, Math.max(0, 210000 - (Date.now() - startedAt)));
+        // Webhook arrival and the independent recovery worker own ingestion.
+        // Salary/receipt maintenance must not start a second queue drain.
+        const processed = 0;
         let autoApprovalRetry = false;
         try { const autoApproved = await db.rpc('veo_auto_approve_pending_team_reviews', { p_limit: 20 });autoApprovalRetry = !!autoApproved.error; }
         catch { autoApprovalRetry = true; }

@@ -1,0 +1,105 @@
+Lossless storage follow-up
+2 December 2026
+
+Completed work
+
+A supervised run of the existing release worker archived another 155 retained
+completed-event records in three batches. The recorded total increased from
+499 to 654 records across nine committed archives. All source retirement still
+requires two downloaded, byte-verified private copies and exact replay keys.
+The run stopped on its first deferral. Recent payloads, contacts, calendar data,
+receipts and financial records were not moved by this work.
+
+New local tools
+
+  node scripts/audit-lossless-storage.mjs --inspect
+  node --test scripts/event-archive-local.test.mjs
+  node scripts/backfill-event-archives.mjs run --groups 2
+
+The backfill runner uses the existing deployed worker and installed database
+functions. Database calls go through one verified PostgreSQL connection instead
+of the Supabase database HTTP API. Bucket privacy is checked through the same
+connection; uploads and verified downloads continue to use private Storage.
+This avoids Vercel invocations and database HTTP requests for the local run.
+Database queries, I/O, WAL, connections and Storage calls still consume capacity.
+
+Within each unchanged selection of at most 250 records, the local adapter places
+the largest tenant/Page group first. The existing worker therefore packs more
+records into its next file when a selection contains Pages with different row
+counts. Original record serialization is unchanged. Unselected rows remain in
+the source table. The per-file 250-row/256-KiB limits, four-batch worker limit,
+serial operation, SQL capacity checks and private two-copy verification remain
+in force. No new index, schedule, deployment or application rate limit was added.
+
+The runner accepts one to eight serial groups, with a total 90-second budget.
+It stops at the first worker deferral, missing headroom, busy lease, no progress
+or time budget. It has no retry loop or background daemon. Logs contain aggregate
+counts and whitelisted error classifications, not row contents or credentials.
+Matching validation of the original release files is required before a run.
+
+Read-only measurements
+
+At 08:56 UTC the database measured 596,260,531 bytes. The event inbox accounted
+for 248,594,432 bytes and calendar metadata for 155,336,704 bytes, including
+their indexes. These physical sizes still exceed the 500,000,000-byte app budget.
+
+The audit read four eight-block windows per large table. EXPLAIN was checked
+before each sample: only Limit and Tid Range Scan nodes were allowed. Each
+window was capped at 500 returned rows and 1.5 seconds of server execution.
+No full business-table count, table rewrite or Storage request was performed.
+
+Of 416 sampled inbox records, 213 met the age, completion, empty-payload,
+error and lease conditions. These are sampled basic-eligibility counts; actual
+archiving also enforces Page tenancy, unfinished-export and source-equality
+checks. They are not a whole-table backlog count or a storage forecast.
+
+Every one of the 416 sampled event identities round-tripped through the exact
+existing codec. Their 47,376 text bytes encoded to 30,720 bytes. This compact
+format is already used in the archive replay ledger.
+
+All 1,440 sampled calendar message IDs also round-tripped exactly. Their
+126,720 text bytes could be represented in 93,600 binary/tag bytes, a 26.14%
+reduction in those identity bytes. That is not a calendar-table or whole-database
+saving. No calendar identity, schema, index, trigger or report reader was changed.
+A production design must measure complete table/index sizes, added lookups,
+live compatibility, migration overlap and restore coverage before adoption.
+
+Capacity result and backups
+
+The first PostgreSQL-transport run safely deferred at a database capacity/lock
+rejection with its staged source intact. It used seven direct database calls
+and five Storage calls, with zero database HTTP calls or Vercel invocations.
+
+The final admission check at 08:59 UTC found 93,057,024 available memory bytes
+(88.75 MiB), below the existing 96 MiB admission floor. It stopped before any
+archive-worker or Storage operation. Database physical size was then
+596,358,835 bytes; no additional physical shrinkage is claimed.
+
+Refreshing the independent local backup also deferred at its unchanged host
+headroom check. Six older local archive files passed offline restore verification;
+that older snapshot is not a complete backup of the current nine archives.
+The three newly committed files still have their two verified private copies.
+After normal headroom returns, complete the existing backup procedure:
+
+  node scripts/release-event-archives.mjs backup
+  node scripts/release-event-archives.mjs verify-backup
+
+Copy the independent backup to durable off-device storage as described in
+docs/completed-event-archives.txt. Existing hourly archiving remains responsible
+for normal upkeep; this follow-up did not change or add a schedule. Future local
+backfill runs recheck capacity themselves. Thresholds must not be lowered to
+force progress on the current host.
+
+Validation
+
+Two new local integration tests passed. They execute the actual archive SQL
+in PGlite, verify exact restore from both copies, retain the original after a
+backup-upload 429, stop without a retry or lease-release request, resume the
+same staged archive, preserve late-duplicate suppression, choose the fuller
+Page group and admit no work on stale/pressured/low-memory health.
+
+The existing archive SQL and cron suites passed all 27 tests. All new executable
+scripts passed JavaScript syntax checks. No app build or deployment is needed
+for these local tools; the deployed worker files were not edited.
+
+Aggregate private receipts are under .vercel/lossless-next-step/.

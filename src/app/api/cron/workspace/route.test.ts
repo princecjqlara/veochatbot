@@ -13,7 +13,7 @@ vi.mock('@/app/api/facebook/webhook/route', () => ({ POST: vi.fn() }));
 import { GET } from './route';
 beforeEach(() => { m.guard.mockReset().mockResolvedValue({ optional_work_paused: false });m.maintenanceGuard.mockReset().mockImplementation((...args) => m.guard(...args));m.sourceJobs.mockReset().mockResolvedValue({ retried: 0 });m.photoCleanup.mockReset().mockResolvedValue({ removed: 3 }); });
 afterEach(() => { vi.unstubAllEnvs();vi.unstubAllGlobals(); vi.clearAllMocks(); });
-describe('private photo cleanup during unrelated worker failures', () => {
+describe('workspace delivery and maintenance independence', () => {
     it('continues financial upkeep and bounded receipt-source checks during a bulk data budget pause', async () => {
         vi.stubEnv('VEO_WORKSPACE_ENABLED', 'true');vi.stubEnv('CRON_SECRET', 'cron');
         m.guard.mockRejectedValue(Error('Bulk data budget reached'));m.maintenanceGuard.mockResolvedValue({});
@@ -66,7 +66,7 @@ describe('private photo cleanup during unrelated worker failures', () => {
         expect(m.rpc).toHaveBeenCalledWith('veo_enqueue_approved_deal_reviews', { p_limit: 20 });
         expect(m.rpc).toHaveBeenCalledWith('veo_finish_submission', { p_id: 'submission', p_claim: 'lease', p_status: 'blocked', p_error: 'Eligibility or page access changed; review and resubmit' });
     });
-    it('defers heavy optional work during pressure while keeping eligibility, expiry cleanup and due deliveries running', async () => {
+    it('defers heavy optional work during pressure while keeping eligibility and due deliveries running', async () => {
         vi.stubEnv('VEO_WORKSPACE_ENABLED', 'true');vi.stubEnv('CRON_SECRET', 'cron');
         m.guard.mockRejectedValue(Error('Database pressure'));
         m.from.mockImplementation(() => { const q: any = { select: () => q, is: () => q, or: () => q, lte: () => q, limit: async () => ({ data: [] }) };return q; });
@@ -107,15 +107,15 @@ describe('private photo cleanup during unrelated worker failures', () => {
         expect(m.rpc).toHaveBeenCalledWith('veo_request_source_refresh', { p_actor: 'actor', p_contact: 'contact' });
         expect(m.rpc).toHaveBeenCalledWith('veo_finish_submission', { p_id: 'submission', p_claim: 'lease', p_status: 'queued', p_error: 'Facebook source refresh pending; delivery will retry automatically' });
     });
-    it('continues new-event collection during Telegram and planning outages and reports retry health', async () => {
+    it('leaves event collection to its independent worker during Telegram and planning outages', async () => {
         vi.stubEnv('VEO_WORKSPACE_ENABLED', 'true'); vi.stubEnv('CRON_SECRET', 'cron');
         m.from.mockImplementation(() => { const q: any = { select: () => q, is: () => q, or: () => q, lte: () => q, limit: async () => ({ data: [] }) }; return q; });
         m.rpc.mockImplementation(async name => name === 'veo_operations_maintenance' ? { error: { message: 'Planning outage' } } : { data: name === 'veo_claim_submissions' ? [] : true });
         m.sync.mockRejectedValue(new Error('Telegram unavailable')); m.budget.mockRejectedValue(new Error('Budget unavailable')); m.events.mockResolvedValue(5);
         const response = await GET(new NextRequest('https://veo.test/api/cron/workspace', { headers: { Authorization: 'Bearer cron' } }));
         expect(response.status).toBe(200);
-        expect(await response.json()).toMatchObject({ processed: 5, integration: { retry: true }, budget_retry: true, operations_retry: true });
-        expect(m.events).toHaveBeenCalled();
+        expect(await response.json()).toMatchObject({ processed: 0, integration: { retry: true }, budget_retry: true, operations_retry: true });
+        expect(m.events).not.toHaveBeenCalled();
     });
     it.each([false, true])('keeps receipt delivery running when maintenance is cooling down or pressure rises between phases: %s', async pressureRises => {
         vi.stubEnv('VEO_WORKSPACE_ENABLED', 'true');vi.stubEnv('CRON_SECRET', 'cron');
@@ -136,31 +136,25 @@ describe('private photo cleanup during unrelated worker failures', () => {
             expect(await response.json()).toMatchObject({ maintenance_retry: false, operations_retry: false });
         }
     });
-    it('deletes expired objects before a salary or event outage can interrupt the cron', async () => {
+    it('leaves global expiry scans to the independent photo job while salary failures do not strand delivery', async () => {
         vi.stubEnv('VEO_WORKSPACE_ENABLED', 'true'); vi.stubEnv('CRON_SECRET', 'cron');
-        const checkpoints: any[] = [];
         m.from.mockImplementation(table => {
+            if (['veo_submissions', 'veo_photo_objects'].includes(table)) throw Error('Duplicate global photo sweep');
             const q: any = {
-                select: () => q, is: () => q, or: () => q, lte: () => q,
-                limit: async () => ({ data: table === 'veo_submissions' ? [{ id: 'expired', object_path: 'private/photo', status: 'queued' }] : [] }),
-                update: (values: any) => { checkpoints.push({ table, values }); return q; },
-                eq: async () => ({ error: null }), in: async () => ({ error: null })
+                select: () => q, is: () => q, order: () => q,
+                limit: async () => ({ data: [] })
             };
             return q;
         });
-        m.remove.mockResolvedValue({ error: null });
-        // Acquire the worker lease before simulating the unrelated salary outage.
-        // Failing every RPC stops at coordination and never exercises cleanup.
         m.rpc.mockImplementation(async name => name === 'veo_maintenance'
             ? { error: { message: 'Ledger unavailable' } }
-            : { data: true });
+            : { data: name === 'veo_claim_submissions' ? [] : true });
         const response = await GET(new NextRequest('https://veo.test/api/cron/workspace', { headers: { Authorization: 'Bearer cron' } }));
-        expect(response.status).toBe(503);
-        expect(m.remove).toHaveBeenCalledWith(['private/photo']);
-        expect(checkpoints).toContainEqual(expect.objectContaining({ table: 'veo_submissions', values: expect.objectContaining({ status: 'expired' }) }));
-        const maintenance = m.rpc.mock.calls.findIndex(([name]) => name === 'veo_maintenance');
-        expect(maintenance).toBeGreaterThanOrEqual(0);
-        expect(m.remove.mock.invocationCallOrder[0]).toBeLessThan(m.rpc.mock.invocationCallOrder[maintenance]);
+        expect(response.status).toBe(200);expect(await response.json()).toMatchObject({ maintenance_retry: true, submissions: 0 });
+        expect(m.from).toHaveBeenCalledWith('veo_receipt_deletion_outbox');
+        expect(m.from.mock.calls.some(([table]) => ['veo_submissions', 'veo_photo_objects'].includes(table))).toBe(false);
+        expect(m.remove).not.toHaveBeenCalled();
+        expect(m.rpc).toHaveBeenCalledWith('veo_claim_submissions');
         expect(m.events).not.toHaveBeenCalled();
     });
 });

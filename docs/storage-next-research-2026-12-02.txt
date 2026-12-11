@@ -1,0 +1,185 @@
+Further storage research after calendar compaction
+2 December 2026
+
+Decision
+
+Keep the current calendar implementation and existing bounded event archiver.
+The event inbox is the largest remaining opportunity. Research found no new
+format change ready for production under the requirement to preserve all data
+and normal behavior. This round changes local research tools and documentation
+only. It does not claim additional production space reclaimed.
+
+Live state, latest read-only catalog measurement
+
+  Database:                         570,316,467 bytes (570.32 decimal MB)
+  Configured application budget:    500,000,000 bytes
+  Gap at this measurement:           70,316,467 bytes
+
+  Relation, including indexes                  Bytes
+  Event inbox                             256,827,392
+  Already compact calendar                124,862,464
+  Contacts                                 47,964,160
+  Audit                                    17,489,920
+  Knowledge chunks                         13,803,520
+  Ad contact sources                       12,550,144
+  Inquiry history jobs                     12,427,264
+
+These are physical measurements, not row-count estimates. The row estimates
+in the private receipt come from PostgreSQL statistics and can be stale.
+The application budget is not proof of the account's current provider quota.
+The database increased slightly from the previous final check during normal
+activity. Previously reclaimed bytes are not counted again.
+
+1. Existing verified event archiving: first choice
+
+The current archive metadata describes 3,258 records in 36 committed files,
+with all 3,258 exact replay keys present, complete ordinal ranges and both
+object-version/checksum fields populated. Both archive buckets remain private.
+The retained JSON is 1,393,124 bytes; gzip occupies 327,972 bytes per copy.
+Both copies total 655,944 bytes, excluding database metadata and replay keys.
+
+This is a fresh metadata reconciliation, not another download/restore of every
+file. The installed commit protocol requires verified file contents before
+source retirement. This research did not run that retirement or alter its gates.
+
+The installed worker remains serial and capped at four batches and a 20-second
+scheduled work budget. Each batch retains at most 250 records and 256 KiB of
+uncompressed JSON. The schedule is unchanged. Provider overload stops the
+worker at the first such response and preserves the scheduled cooldown; it
+does not add a retry storm. CPU, memory, disk, freshness, export and exact-source
+checks remain in force. This controls requests rather than promising a provider
+will never return a rate-limit response.
+
+Continue this mechanism within its existing limits. More history may leave
+PostgreSQL only after exact replay identities and verified private copies are
+durable. Object storage has its own allowance; moving history is not unlimited
+free capacity. Current free object-storage allowance was not established here.
+Archive retirement makes source pages reusable; immediate physical database
+shrinkage is a separate measurement. Do not schedule repeated table rewrites.
+
+2. Event-key binary encoding: promising experiment, integration required
+
+The latest bounded source sample retained 217 complete event records in memory,
+read from four eight-block windows. Total sample JSON was 193,787 bytes. All
+were completed records; 147 still had payloads. Seventy met the sampled age,
+empty-payload, status/error/lease checks, before tenant/export eligibility.
+These windows do not establish whole-table eligibility or a population ratio.
+
+Seven variants ran in isolated local PostgreSQL 17.7; production is 17.11:
+
+  Variant                                Total table/index bytes    Saving
+  Current text-key shape                         311,296              --
+  MAIN payload storage, 512-byte target           311,296              0%
+  MAIN payload storage, 256-byte target           311,296              0%
+  EXTENDED payload storage, 512-byte target       311,296              0%
+  Reordered physical fields                      311,296              0%
+  Reversible binary event key                    286,720           7.89%
+  Binary key plus reordered fields               294,912           5.26%
+
+The seven restored complete-record checksums agree, every exact duplicate was
+rejected and exact lookups retained an index. Native SQL and application key
+encodings agreed on all 217 sampled keys and nine boundary/Unicode/fallback
+cases. Key values alone used 24,738 text bytes versus 16,058 encoded bytes;
+that reduction is not the reduction in the complete database.
+
+An earlier independent 221-row sample measured only 5.26% for binary keys.
+Small tables, physical page rounding and changing source windows limit these
+results. No whole-table saving or production latency improvement is claimed.
+These variants are alternatives and their percentages must not be added.
+
+The ordering test found a material compatibility issue. With 256 canonical
+keys sharing a timestamp, binary-key ordering does not match original text
+ordering under C collation. The current queue uses the text event key to break
+received_at ties. Replacing the key type without preserving those comparisons
+can change which event runs first. Reversibility alone is insufficient.
+
+Before considering migration, preserve the exact decoded-text ordering,
+conversation leases, customer priority, attempt guards, ingestion/replay locks,
+PostgREST status updates, exports, demographics and archive commit comparisons.
+The live audit surfaced 11 stored-function references, plus direct application
+queue updates and export reads. There were no incoming foreign keys, but this
+does not prove compatibility for all external clients. A larger isolated fixture
+and concurrency/application tests are required before any production rollout.
+
+3. Further calendar Page dictionary: lower priority
+
+Prior native experiments compared 38,649,856 bytes for the simpler compact
+shape with 32,137,216 bytes for a Page dictionary, including dictionary storage.
+The incremental laboratory difference is about 16.85% of the compact shape,
+not the earlier 33.41% saving relative to the old text layout. Scaling that
+ratio to today's calendar gives an illustrative approximately 21 MB scenario,
+not measured reclaim. The earlier approximately 52 MB old-layout scenario
+must not be counted as an opportunity after the completed calendar migration.
+
+Scope mapping must happen once per report; a naive repeated dictionary join
+was slower in the previous laboratory trial. Another dual-write migration,
+full reconciliation and restore/cutover coverage would be required. Retain
+the working calendar while prioritizing the larger event history.
+
+Options excluded for this requirement
+
+No exact duplicate index pair remained in the catalog. Zero recorded index
+scans alone does not establish safe removal. Contact name substring search
+exists in the application, and unique/foreign-key constraints require their
+indexes. Search and queue indexes were left intact.
+
+Native compression settings tested here saved zero physical bytes. PostgreSQL
+compression settings affect future writes and do not automatically shrink old
+data. This round did not test an LZ4 build or enable LZ4 in production.
+This is not a finding that lossless archive compression is ineffective. The
+separate archive-compression-techniques-2026-12-02.txt report compares gzip,
+Brotli and a shared dictionary, with complete byte-for-byte restoration.
+
+Half-precision embeddings, binary quantization and lossy image recompression
+do not meet an exact-value preservation requirement. The knowledge-chunk
+relation is only 13.80 MB in total, including its 4.16 MB vector index; changes
+there cannot close the current database gap on their own. Required originals
+and vector/search indexes were not removed.
+
+Vercel already supports automatic CDN gzip/Brotli negotiation for eligible
+responses. Adding compression work inside every function would not reclaim
+PostgreSQL storage. CDN header behavior was not probed in this research.
+More frequent cron jobs, broad history scans, mass updates, VACUUM FULL,
+repeated index builds and removing either archive backup were not adopted.
+
+Research load and reproduction
+
+Both tools set default_transaction_read_only=on on their production connection.
+Catalog queries use 1.5-second statement deadlines, 250 ms lock deadlines,
+1 MiB working memory, no JIT and no parallel query workers. Source sampling
+also requires the existing fresh resource admission checks. Each sample has
+at most four eight-block windows and 200 rows per window, with a 2 MiB JSON
+memory ceiling. EXPLAIN must show only a Limit/TID-range scan before reading.
+The production connection closes before compression/layout trials begin.
+
+Production business/schema changes: zero. Vercel invocations and Storage API
+requests from these research tools: zero. No raw samples are saved to reports.
+The local database uses temporary test data on disk, is uniquely named and
+is removed after the experiment; its local server is stopped. This is not a
+memory-only PostgreSQL trial or a secure erasure claim. The earlier receipt's
+raw_samples_persisted=false label refers to sample exports, not an absence of
+temporary database files. The tool now reports raw_sample_exports_written=0
+to avoid that ambiguity. Aggregate receipts are private and ignored by Git.
+
+  node scripts/research-storage-next.mjs --inspect
+  node scripts/research-event-layout-pg17.mjs --sample
+
+Receipts: .vercel/storage-next-20261202/catalog.json and event-layout-pg17.json.
+Both tools passed; executable syntax checks also passed. No application runtime
+code changed, so the complete application regression suite was not repeated.
+
+Primary sources checked
+
+Database bytes versus disk/WAL and object-storage measurements:
+  https://supabase.com/docs/guides/platform/database-size
+TOAST behavior and per-column storage/compression:
+  https://www.postgresql.org/docs/17/storage-toast.html
+  https://www.postgresql.org/docs/17/sql-altertable.html
+Partial indexes require matching query predicates:
+  https://www.postgresql.org/docs/17/indexes-partial.html
+Ordinary vacuum reuses space; VACUUM FULL requires an exclusive rewrite:
+  https://www.postgresql.org/docs/17/routine-vacuuming.html
+Automatic CDN compression and supported content types:
+  https://vercel.com/docs/how-vercel-cdn-works/compression
+Single/half-precision vectors and quantization have different representations:
+  https://github.com/pgvector/pgvector

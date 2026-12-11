@@ -1,0 +1,164 @@
+Stronger archive compression: implementation and validation
+2 December 2026
+
+Selected change
+
+The supervised local archive runner now accepts --gzip-level 3. This produces
+ordinary codec-1 gzip files with the same manifests, exact source comparison,
+two verified private copies, replay keys, access checks and bounded readers.
+Only levels 1 and 3 are allowed. Higher compression levels are rejected before
+database or Storage work. Existing calls retain their level-1 default.
+
+The compression CPU for this selected mode runs locally, rather than inside a
+Vercel function. The normal four-batch/20-second work budget, resource admission,
+overload deferrals, immutable uploads and one-worker behavior remain in force.
+No recurring schedule, application rate limit, schema migration, archive format
+version, hosted runtime upgrade or new production dependency is required.
+
+An interrupted old archive resumes by copying its surviving original compressed
+bytes. Selecting level 3 does not recompress or overwrite an existing staged
+object. The cross-level resume behavior is covered by both SQL/worker and
+local-transport tests, including backup-upload rate limiting and exact replay.
+
+  node scripts/backfill-event-archives.mjs run --groups 1 --gzip-level 3
+
+The existing matching release-validation gate is required before that command.
+It remains an explicit, bounded maintenance invocation. It is not a schedule.
+
+Gzip processing-cost experiment
+
+The existing local backup snapshot contains 2,517 records across 28 files,
+with 1,076,378 raw bytes. Each timing block compressed that complete snapshot
+25 times to exceed coarse Windows CPU-timer resolution. One warm-up and five
+measured rounds rotate levels 1, 3 and 6 to reduce ordering bias. Every measured
+round also verifies complete source restoration with the unchanged reader.
+
+  Level   Compressed bytes   Median CPU/snapshot   Extra saving over level 1
+  1          257,626              20.00 ms                    --
+  3          251,775              21.24 ms                  2.27%
+  6          240,267              29.36 ms                  6.74%
+
+Level 3 passed the stated local candidate gate: at least 2% smaller archives,
+with no more than 15% extra measured compression CPU. Its measured CPU ratio
+was 1.062. Per-round timings vary; these are local measurements, not hosted
+latency, peak-memory or future-data guarantees. Level 6 costs materially more
+in this experiment and is not enabled by the new runner option.
+
+Zstandard and dictionaries
+
+The official reference Zstandard 1.5.7 Windows CLI was downloaded into the
+ignored local tools directory from its pinned upstream release. Its executable
+SHA-256 and source URL are recorded in the private receipt. This does not add
+Zstandard to the application runtime or modify package dependencies.
+
+A 2,048-byte dictionary was trained on 256 synthetic schema-shaped records.
+No customer content was used for training. Training samples were removed after
+the experiment; the synthetic dictionary remains local with a recorded hash.
+All tests ran serially with a single compression thread, a 1 MiB decoder-window
+limit and a separate 256 KiB decompressed-output ceiling.
+
+  Variant                     Compressed bytes   Bytes plus dictionary once
+  Zstandard fast=1                 307,238                 307,238
+  Zstandard level 1                242,862                 242,862
+  Zstandard level 1 + dictionary   248,564                 250,612
+  Zstandard level 3                241,806                 241,806
+  Zstandard level 3 + dictionary   249,180                 251,228
+  Zstandard level 6                233,769                 233,769
+  Zstandard level 6 + dictionary   230,826                 232,874
+
+Every original byte and checksum restored correctly for all 2,517 records.
+Every variant rejected corrupted/truncated frames and excessive output. The
+dictionary variants also rejected missing dictionaries. CLI wall times include
+per-frame process startup, so they cannot be compared directly with in-process
+Node gzip/Brotli CPU measurements. Peak native memory was not measured.
+
+The synthetic dictionary worsened levels 1 and 3 on this sample; it slightly
+helped level 6. This does not rule out a better-trained dictionary on a different
+workload. It does establish that adding a dictionary alone is not an automatic
+improvement. The dictionary-inclusive level-6 output reduced raw JSON by about
+78.37%, compared with 78.83% for the previously tested Brotli quality 6.
+
+Zstandard requires new runtime/decoder support and a versioned archive format
+in this application. Gzip level 3 provides a smaller, compatible change today.
+No new-format files have been written to production by this work.
+
+Validation and receipts
+
+  node scripts/research-zstd-local.mjs
+  node scripts/research-gzip-levels-local.mjs
+  node --test scripts/event-archive-pilot.test.mjs scripts/event-archive-local.test.mjs
+  node scripts/release-event-archives.mjs validate-local
+
+The research commands use local backups only: zero production connections,
+Vercel invocations or Storage requests. No raw customer samples are exported.
+Research receipts are zstd-local.json and gzip-levels-local.json inside
+.vercel/storage-next-20261202/. Release checks are recorded separately in
+.vercel/event-archive-release/validate-local.json and its private logs.
+
+Completed production canary and final checks
+
+The release gate passed all five stages: codec tests, local-transport tests,
+771 application regression tests across 82 files, TypeScript and the production
+build. The codec/transport Node tests separately passed all 11 checks. The
+matching release fingerprint is
+f0fbc7b4ad1199d84baf89641d9026a8afd85b90bffd4ee9504d7e97370ee813.
+
+At 15:30 UTC on 2 December, one admitted local group archived 612 records in
+four files. It used 24 direct database calls and 16 Storage requests, with no
+Vercel function invocation or database HTTP transport. Both immutable cloud
+copies were downloaded and verified before the existing atomic retirement.
+No new schedule or repeat group was added.
+
+The four new files contain 261,687 raw bytes and occupy 60,180 bytes per copy.
+Level 1 on the exact same original bytes would occupy 61,626 bytes. The actual
+incremental level-3 saving was 1,446 bytes per copy, or 2.35%. This small file
+saving must not be presented as a whole-database percentage or MB-scale reclaim.
+
+The local backup was extended by 12 files to cover all 40 committed archives
+at that snapshot. All 40 restored and passed checksums. At 15:32 UTC, metadata
+reconciliation verified all 3,870 exact replay keys, complete ordinal ranges,
+both private buckets and complete two-copy verification fields.
+
+At 23:14 UTC (07:14 on 3 December in Manila), the current application archive
+reader retrieved one old and one new record directly through Supabase. Both
+matched the complete original backup strings exactly. This used six bounded
+Supabase requests, one read-only owner lookup and no source mutation or upload.
+
+Hosted application check: blocked by Vercel billing
+
+The hosted endpoint returned HTTP 402 with x-vercel-error=DEPLOYMENT_DISABLED.
+An unauthenticated request to the site's root returned the same platform error.
+The Vercel account API reported Pro billing status overdue and a soft block
+reason EXPOSURE_CAP_EXCEEDED, beginning at 15:07:56.945 UTC. This was before the
+15:30 level-3 archive run. The active deployment itself remained READY.
+
+A fresh account read at 23:14 UTC confirmed the same billing block. The archive
+verification receipt records archive_verification_passed=true and direct-reader
+success, while the overall hosted check remains failed/blocked. It does not
+claim the website is healthy. Billing resolution is required before that hosted
+check can pass; no payment, billing-cap change, upgrade or redeployment was made.
+
+Relevant private receipts:
+  .vercel/lossless-next-step/backfill-20261202153050513.json
+  .vercel/storage-next-20261202/gzip-3-live-verification.json
+  .vercel/storage-next-20261202/vercel-platform-state.json
+  .vercel/storage-next-20261202/vercel-platform-current.json
+
+After the hosting block is resolved, repeat the read-only verification with:
+  node scripts/verify-local-archive-compression.mjs .vercel/lossless-next-step/backfill-20261202153050513.json
+
+Accounting
+
+These percentages describe archive file sizes, not the complete database.
+The selected level-3 change does not itself shrink PostgreSQL's existing table
+or index files. Historical sources are retired only after the existing exact
+verification gates, and physical database shrinkage is a separate measurement.
+Previously reclaimed calendar/index bytes must not be counted again.
+
+Primary documentation
+
+  https://nodejs.org/download/release/v22.14.0/docs/api/zlib.html
+  https://meta.github.io/zstd/
+  https://github.com/meta/zstd/releases/tag/v1.5.7
+  https://raw.githubusercontent.com/facebook/zstd/v1.5.7/programs/zstd.1
+  https://vercel.com/docs/errors/deployment_disabled

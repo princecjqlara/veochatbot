@@ -1,0 +1,174 @@
+Completed-event archive pilot
+2 December 2026
+
+Scope
+
+The live pilot copies a bounded sample of completed webhook events into temporary
+tables and a new private test bucket. It compares exact text replay keys with
+reversible binary keys, including the space used by replay indexes, immutable
+row pointers, archive manifests, and Storage object/bucket metadata indexes.
+The baseline is a temporary clone of the current event table and its indexes.
+
+Live ingestion, queue claiming, calendar reporting, existing files, application
+deployments and cron schedules are unchanged. No source events are updated or
+deleted. A pilot result is not authorization or evidence for a full cutover.
+
+Run from the VeoBot application directory:
+
+  node --test scripts/event-archive-pilot.test.mjs
+  node scripts/pilot-event-archive-local.mjs
+  node scripts/pilot-event-archive.mjs run
+
+The runner validates the configured project and a session-pooler connection. It
+requires current successful resource monitoring, no resource-pressure flag,
+96 MiB available memory, existing CPU limits and over 544 MiB of free physical
+disk. It does not raise the 500 MB application budget or disable existing
+pressure controls. An overloaded host or stale monitoring defers the pilot.
+
+The local runner is separate: it generates synthetic rows and reads no database
+credentials. It opens no production connection or network request. It executes
+the same temporary-table definitions in PGlite PostgreSQL 18, with observed
+event-table index shapes and a fixture of Storage metadata/indexes. These are
+local architecture measurements, not a PostgreSQL 17 production result.
+
+The compact-pointer variant keeps an integer archive number in each replay row
+instead of a UUID. The manifest retains its UUID object identity. Exact replay
+key uniqueness, archive/ordinal uniqueness, a manifest foreign key and the
+0-499 ordinal bound remain enforced. Integer exhaustion fails without wrapping.
+
+Limits
+
+One local runner and one database connection; no Vercel pilot invocation.
+At most 3,000 sampled rows and 4 MiB of serialized input.
+At most 24 archive chunks, each at most 500 rows / 256 KiB uncompressed.
+Fast asynchronous gzip level 1; no compression on a live request path.
+Baseline writes use 250-row batches; archive pointer batches use at most 500.
+Database statement deadline 2.5 seconds, lock deadline 200 ms, work memory 1 MiB,
+maintenance memory 4 MiB, temporary buffers 2 MiB, no parallel workers.
+The shared maintenance lock is held only during each temporary write transaction.
+No transaction is kept open during uploads or downloads.
+A three-minute pilot budget stops new work; cleanup remains allowed afterwards.
+
+Verification
+
+Before private customer records are uploaded, synthetic bytes establish that
+public/anonymous downloads fail and the authenticated database role cannot see
+the new bucket's object metadata. No client Storage policies are added.
+
+Every archive is downloaded, decompressed and checked against its complete
+original bytes, row count and SHA-256 checksum. The original serialized JSON
+retains every field, large numeric values and timestamp precision. Tests reject
+corrupt data, oversized expansion, altered manifests, other Pages, pending
+events and duplicate identities.
+
+Binary event keys preserve the complete original identity. Canonical numeric
+Page IDs and channels are encoded with their complete message bytes; unusual
+formats retain the full UTF-8 text. Unknown/noncanonical encodings are rejected.
+This is not a shortened-hash replay guard. Every stored pointer is read back,
+decoded and compared against its source identity. Repeated inserts must add
+zero replay records. Different channels retain separate identities.
+
+The archive-reader prototype requires tenant, Page, exact identity and a current
+record-authorization callback. A test callback does not validate the production
+application's team/contact authorization; that integration remains future work.
+
+Seven local tests pass, including execution of the actual pilot SQL in an
+isolated PostgreSQL laboratory. The SQL integration test confirms that copying
+rows does not execute the source table's insertion trigger, retries do not
+duplicate replay markers, and pointers cannot share an archive ordinal.
+
+Live measurement and cleanup
+
+The live phase uses production PostgreSQL 17 only after capacity admission.
+It measures the temporary relations, current private Storage metadata shapes,
+and small indexed source-read canaries before/during/after. These canaries are
+not application p95 measurements or a representative production load test.
+Database-wide counters include unrelated traffic and cannot attribute I/O or
+WAL solely to the pilot. There is no production storage-reduction claim while
+the original records remain in place.
+
+The runner removes only the random bucket it created and its own declared
+object paths. Temporary tables are explicitly dropped and their absence is
+verified. Aggregate reports and cleanup receipts are saved privately under
+.vercel/archive-pilot-<run-id>/report.json. Raw source rows and archive bytes
+are never written to local report files. Source records remain available even
+if upload, verification or cleanup fails.
+
+Adoption decision
+
+A candidate saving of at least 35% of sampled event-table/index bytes is a
+screening threshold, not proof of meeting the total database budget. A full
+migration needs net savings exceeding the current approximately 147 MB gap
+plus growth headroom, accounting for the active queue, backup copies, migration
+overlap and WAL. Existing source files will not shrink merely because rows
+become reusable. Physical reclamation requires a separately validated cutover.
+
+Before any production data is retired, integrate and test atomic ingestion,
+late duplicates, queue requeue/retry, retention transitions, authorized history
+and exports, restore coverage, and resource behavior under representative
+application load. The current pilot changes none of those live paths.
+
+Results: isolated local pilot completed
+
+The final local run completed two scenarios of 25,000 synthetic events each.
+The first used the observed approximate 58% retired-payload share; the second
+used 100% retired payloads to evaluate the longer-term case. Eight synthetic
+Pages and two synthetic tenants were used. No real customer records were used.
+
+                              Current-mix fixture    All payloads retired
+Original table + indexes         16,474,112 bytes       10,518,528 bytes
+Compact-ID/pointer DB candidate    7,266,304 bytes        7,249,920 bytes
+Database reduction                    55.89%                 31.07%
+Separate compressed archive       2,815,693 bytes        2,188,161 bytes
+DB + archive reduction                38.80%                 10.27%
+
+The candidate includes every exact replay key, both replay/ordinal uniqueness
+indexes, archive manifests/search indexes, and fixture file/bucket metadata
+indexes. It excludes the active queue, backup copies, migration overlap/WAL,
+and physical reclamation. These are scenario results, not whole-database
+production savings or a forecast that the 500 MB budget will be met.
+
+Every original byte was restored from files in both scenarios (50,000 record
+observations). All stored binary and compact pointers decoded to the correct
+exact identities. Every duplicate-insert retry added zero rows. Conflicting
+archive ordinals and denied record access were rejected. Local transactions
+proved that rollback retains a source row, and the source-equality precondition
+detects a requeued record. This is not a completed live ingestion/retirement RPC.
+
+Fast gzip reduced serialized JSON by 82.04% and 79.86%, respectively. In the
+preceding identical-layout run it took about 234 ms and 588 ms locally to pack
+all 25,000 rows for each scenario. Those local timings are not Vercel or hosted
+PostgreSQL timings. The isolated pilot opened zero production connections,
+invoked zero Vercel functions and made zero private-storage API requests.
+
+The larger test also ruled out a weaker approach: retaining full text keys and
+UUID archive pointers increased database usage by about 6% once all payloads
+were already retired. Compact exact keys and smaller pointers are necessary
+for useful long-term database savings. Compression alone is insufficient.
+
+All synthetic archive files from completed runs were removed. The restart had
+interrupted one local run; its 36 synthetic gzip files were separately removed
+and an interruption receipt retained. No live bucket was created in any attempt.
+
+Final local aggregate receipt:
+  .vercel/archive-local-pilot-20261202023057706/report.json
+
+Results: live phase deferred
+
+The live preflight at 02:29 UTC returned fresh monitoring but resource pressure:
+one-minute load 8.03 and five-minute load 11.38 on a two-CPU host. The current
+five-minute load ceiling for admission is 2.5. Maintenance was also stale.
+Earlier attempts encountered stale monitoring or short query/connection
+timeouts. The runner stopped before sampling data, creating temporary tables
+or uploading archives. No production business row, source index, source trigger,
+queue function, app deployment or cron schedule was changed by the pilot.
+
+Final live preflight receipt:
+  .vercel/archive-pilot-20261202022945153-a8c266/report.json
+
+The local phase passes correctness and identifies the compact candidate. The
+live phase is still incomplete. Run the same bounded command after capacity
+recovers; it checks fresh resource admission itself. Successful live validation,
+actual Storage metadata sizing, real application authorization, workload tests,
+archive backup/restore and physical cutover planning remain required before
+any production history is moved.

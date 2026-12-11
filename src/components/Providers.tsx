@@ -8,6 +8,7 @@ export default function Providers({ children }: { children: ReactNode }) {
         <SessionProvider 
             refetchInterval={5 * 60} // Refetch session every 5 minutes
             refetchOnWindowFocus={true} // Refetch when window gains focus
+            refetchWhenOffline={false}
         >
             {children}
         </SessionProvider>

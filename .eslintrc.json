@@ -1,3 +1,32 @@
 {
-  "extends": "next/core-web-vitals"
+  "extends": "next/core-web-vitals",
+  "rules": {
+    "no-restricted-syntax": [
+      "error",
+      {
+        "selector": "Literal[value=/tokko/i]",
+        "message": "This is the VEO app. Tokko is a separate product — do not put Tokko names in VEO source. (Historical legacy-prefix constants are the only allowed exception.)"
+      }
+    ]
+  },
+  "overrides": [
+    {
+      "files": ["src/lib/campaign-message-sequence.ts"],
+      "rules": {
+        "no-restricted-syntax": "off"
+      }
+    },
+    {
+      "files": [
+        "src/lib/__tests__/campaign-message-sequence.test.ts",
+        "src/lib/__tests__/database-migration-safety.test.ts",
+        "src/lib/__tests__/migration-data.test.ts",
+        "src/lib/__tests__/veo-page-scope.test.ts",
+        "src/lib/__tests__/veo-receipts-sql.test.ts"
+      ],
+      "rules": {
+        "no-restricted-syntax": "off"
+      }
+    }
+  ]
 }

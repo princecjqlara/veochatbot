@@ -39,6 +39,9 @@ try{
     const tampered=await request('/api/local-backend/storage/v1'+link+'invalid');assert.equal(tampered.status,403);report.checks.tamperedFileCapabilityRejected=true;
     assert.equal((await request('/api/local-backend/storage/v1/object/authenticated/'+file.bucket_id+'/'+file.name)).status,403);report.checks.privateFileDenied=true;
     for(let n=0;n<2;n++){const controller=new AbortController();const response=await request('/api/local-backend/events?page_id='+scope.page_ids[0],{headers:{cookie},signal:controller.signal});assert.equal(response.status,200);const reader=response.body.getReader();streams.push({controller,reader});assert(new TextDecoder().decode((await reader.read()).value).includes('event: refresh'));}
+    for(const stream of streams){const data=await Promise.race([stream.reader.read(),new Promise((_,reject)=>{const timer=setTimeout(()=>reject(Error('Live keepalive timed out')),12000);timer.unref();})]);
+      const frame=new TextDecoder().decode(data.value);assert(frame.includes(': keepalive'));assert(!frame.includes('event: refresh'));}
+    report.checks.keepaliveDoesNotRefreshScreens=true;
     await db.query("SELECT pg_notify('veo_local_contacts',$1)",[scope.page_ids[0]]);
     for(const stream of streams){const data=await Promise.race([stream.reader.read(),new Promise((_,reject)=>setTimeout(()=>reject(Error('Contact notification timed out')),5000))]);assert(new TextDecoder().decode(data.value).includes('event: refresh'));}report.checks.twoAuthenticatedLiveStreams=true;
     const localHealth=(await db.query('SELECT public.veo_storage_status() value')).rows[0].value;assert.equal(localHealth.backend,'local');assert.equal(localHealth.status,'healthy');assert.equal(localHealth.maintenance_healthy,true);report.checks.localStorageHealthy=true;report.localHealth=localHealth;

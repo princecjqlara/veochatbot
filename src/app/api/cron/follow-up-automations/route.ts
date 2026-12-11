@@ -17,11 +17,17 @@ export async function GET(_request: NextRequest) {
     let metaAds: Record<string,unknown> = {skipped:true};
 
     if (process.env.VEO_WORKSPACE_ENABLED === 'true') {
-        if (!process.env.CRON_SECRET || _request.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) return NextResponse.json({error:'Unauthorized'},{status:401});
-        waitUntil(runScheduledMetaAds().then(result => {
-            console.info('[META_ADS_EXISTING_CRON]', {complete:result.complete,skipped:!!result.skipped,reason:result.reason||null,attempted:result.reports.filter(r=>!r.skipped).length});
-        }).catch(()=>{console.warn('[META_ADS_EXISTING_CRON] Automatic refresh needs retry');}));
-        metaAds={accepted:true,interval_minutes:60,trigger:'existing_follow_up_cron'};
+        // The Meta-ads piggyback stays authenticated: cron-jobs.org calls this
+        // route without a secret, so scheduled ad refresh keeps its own check.
+        const hasCronSecret = !!process.env.CRON_SECRET && _request.headers.get('authorization') === `Bearer ${process.env.CRON_SECRET}`;
+        if (!hasCronSecret) {
+            metaAds = { skipped: true, reason: 'cron_secret_required' };
+        } else {
+            waitUntil(runScheduledMetaAds().then(result => {
+                console.info('[META_ADS_EXISTING_CRON]', {complete:result.complete,skipped:!!result.skipped,reason:result.reason||null,attempted:result.reports.filter(r=>!r.skipped).length});
+            }).catch(()=>{console.warn('[META_ADS_EXISTING_CRON] Automatic refresh needs retry');}));
+            metaAds={accepted:true,interval_minutes:60,trigger:'existing_follow_up_cron'};
+        }
     }
 
     try {

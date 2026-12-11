@@ -1,0 +1,173 @@
+Additional lossless storage work
+2 December 2026
+
+Result
+
+Three changes are installed and independently verified in the existing Supabase
+project mjuluaqrvbnycisnarzi. No plan, project, application rate limit or cron
+frequency changed. No application deployment was needed for these SQL changes.
+
+1. A combined contact covering index replaced two indexes with the same search
+   keys and overlapping stored fields. The original pair occupied 12,894,208
+   bytes; the replacement occupies 7,987,200 bytes. Measured physical space
+   reclaimed: 4,907,008 bytes (4.91 decimal MB). The online build used one worker,
+   4 MiB maintenance memory, no parallel workers and a 500 ms lock timeout.
+   Both originals remained available until the replacement was valid, smaller
+   and serving the checked covering reads. No blocking-build fallback or
+   backend termination was used.
+
+2. Archive maintenance now allows one bounded wait for the existing shared
+   maintenance lock. The ceiling is 250 ms, and stricter caller deadlines are
+   preserved. Every memory, CPU, disk, freshness and archive eligibility check
+   remains unchanged. The real PostgreSQL 17 two-connection test admitted an
+   approximately 80 ms hold, stopped a sustained hold at the configured cap,
+   preserved a 40 ms caller limit and rejected low-memory health. There is no
+   additional HTTP retry or scheduler invocation.
+
+3. Each archive selection now considers at most 1,000 narrow tuple pointers
+   inside the same 64-block heap window and chooses the fullest eligible Page
+   within that bounded selection. It still returns at most 250 rows. Only the
+   selected rows are serialized for the worker; unselected sources remain.
+   This improves file density without adding a large inbox index, expanding
+   the heap window or reading full history. Tenant/export/age/status/payload/
+   lease/error checks are unchanged, as are source equality, exact replay
+   protection, 256 KiB file limits, two verified private copies and atomic commit.
+
+   The real PostgreSQL 17 preflight found 12 rows for the old first Page versus
+   250 for the candidate in the same window. After installation, the checked
+   source query ran in about 10 ms versus 9 ms for the old selection, with no
+   temporary-file reads/writes and only bounded TID-range/tuple lookups on the
+   inbox. These are small canaries, not whole-application p95 measurements.
+   A fuller file reduces uploads/downloads and per-file metadata per archived
+   record. The first production batch committed all 250 selected records.
+
+Live verification
+
+The database measured 597,538,483 bytes immediately before index consolidation
+and 592,631,475 bytes immediately afterwards. Subsequent live growth brought
+it to 593,114,803 bytes at the final archive reconciliation (10:06 UTC). The
+index measurements identify this operation's attributable physical saving.
+The database remains above the unchanged 500,000,000-byte application budget.
+No claim is made that this configured app budget is the account's verified quota.
+
+Contact table identity and physical file, ownership, permissions, row-security,
+constraints and triggers were unchanged. Checked calendar/conversion contact
+reads retained index-only scans, with roughly the same buffer use. During the
+online operation one sampled contact's live values changed; this is reported
+in the operation receipt, not presented as a byte-identical production snapshot.
+An independent later verification found identical canary rows within its check.
+The implementation issues index/function DDL and migration bookkeeping only;
+it performs no contact, receipt or financial row update or deletion.
+
+All seven final application checks passed: anonymous archive denial, owner
+session, contact directory, receipt reviews, selected-Page December calendar,
+authorized exact archive-record retrieval and storage health. The exact archive
+record was compared to its verified local backup. These checks issue no customer
+messages or receipt submissions.
+
+During this research the supervised local archive runs committed another 1,669
+records (549, 870 and 250). The schedule also made progress. Final reconciliation
+verified all 2,517 committed records across 28 archives, every exact replay
+identity and both private file versions. Their 1,076,378 retained JSON bytes
+compress to 257,626 bytes per copy, a 76.07% per-copy JSON reduction. Both private
+copies total 515,252 bytes, before replay keys and object/manifest metadata.
+These are not percentages of physical database space reclaimed.
+
+All 28 local backups downloaded and restored successfully. This is a complete
+local snapshot of committed archives at the final check. The two private cloud
+copies share the same project; no independent off-device backup destination
+was configured by this work. A staged archive of 104 rows still retains its
+source records after a lock-timeout deferral and can resume under the normal
+worker lease/schedule. No retry loop or extra schedule was added.
+
+Rejected or deferred alternatives
+
+Exact duplicate indexes:
+  A fresh catalog audit found no remaining exact, unconstrained duplicate pair.
+  Zero recorded scans alone was not used to justify removing an index. Covering
+  fields, uniqueness, constraints and query plans must be checked separately.
+
+More aggressive native JSON compression:
+  A copy-only bounded sample of 571 audit, 175 daily-target and 201 operating-
+  quota records was tested in local PGlite PostgreSQL 18.6. Source reads used
+  four eight-block windows per table, checked TID-range plans, short statement
+  limits and existing headroom checks. No raw sample was persisted.
+  MAIN storage at 256/512-byte targets saved zero physical bytes. EXTENDED at
+  those targets saved zero on audit data and increased the sampled target/quota
+  footprints by 15.15% and 2.70%. Every restored value matched. No native
+  compression setting was changed in production.
+
+Changing JSONB to JSON:
+  The same trial saved zero bytes on audit data, 9.09% on daily targets and
+  10.81% on quotas. These small samples do not establish a production saving.
+  The tables together are only a few MB, and changing their SQL types introduces
+  compatibility work. This was not adopted for the current low-load objective.
+
+Compact calendar message identities:
+  A new 67,000-row local synthetic trial preserved every calendar value and
+  exact duplicate rejection while reducing complete table/index bytes from
+  31,981,568 to 28,024,832 (12.37%). Exact lookups retained index-only scans.
+  The codec preserves unknown/noncanonical formats verbatim; no truncated or
+  probabilistic hash replaces equality. This is an architecture pilot, not an
+  installed calendar migration or a forecast of whole-database savings.
+  A live transition would require exact reader/writer integration, bounded
+  dual-write/backfill, reconciliation, rollback, migration overlap sizing and
+  physical reclamation. Existing calendar IDs and reports remain unchanged.
+
+Repeated table rewrites or frequent index rebuilding:
+  Prior physical compaction already reclaimed its measured benefit. Repeating
+  that work now would add I/O, WAL and temporary overlap for relatively little
+  demonstrated new gain. This work did not repack or rewrite a business table.
+  Archive retirement makes source heap space reusable; a later physical shrink
+  is a separate operation and is not included in this round's 4.91 MB saving.
+
+Validation
+
+All 764 deployment regression tests passed after the shared-index change and
+bounded lock admission. After adding the fuller-archive selection, all 62
+focused archive/calendar/cron/reader regression tests passed. Additional local
+tests verified the complete 67,000-contact snapshot, covering plans, idempotence,
+refusal of changed/constraint-backed indexes, real PostgreSQL 17 contention,
+single-Page archive density, unchanged serialized source columns, rejected
+ineligible records and subsequent selection of unprocessed Pages. The local
+PostgreSQL test server was stopped. New executable scripts passed syntax checks.
+
+Files and operation commands
+
+  supabase/migrations/202612020003_veo_shared_contact_covering_index.sql
+  supabase/migrations/202612020004_veo_archive_lock_admission.sql
+  supabase/migrations/202612020005_veo_fuller_event_archives.sql
+
+  node scripts/release-shared-contact-index.mjs verify
+  node scripts/release-archive-lock-admission.mjs verify
+  node scripts/release-fuller-event-archives.mjs verify
+  node scripts/backfill-event-archives.mjs run --groups 2
+  node scripts/release-event-archives.mjs backup
+  node scripts/release-event-archives.mjs verify-backup
+  node scripts/verify-storage-followup.mjs
+
+Supervised local backfill rechecks resource admission and stops at its first
+deferral. It uses no Vercel invocation or database HTTP request, but database
+queries, I/O, WAL, connections and private file requests still consume capacity.
+Do not lower resource floors or repeatedly invoke it through a busy period.
+Keep independent backup copies on durable off-device storage.
+
+Private aggregate reports and local test receipts:
+  .vercel/storage-options-20261202/
+  .vercel/lossless-next-step/
+
+Research sources
+
+PostgreSQL stores covering columns in index entries, so combining overlapping
+covering indexes can avoid repeated storage while retaining suitable reads:
+  https://www.postgresql.org/docs/17/indexes-index-only-scans.html
+Concurrent index build semantics, memory options and operational restrictions:
+  https://www.postgresql.org/docs/17/sql-createindex.html
+Native compression and the limits of changing TOAST targets:
+  https://www.postgresql.org/docs/17/storage-toast.html
+  https://www.postgresql.org/docs/17/sql-createtable.html#SQL-CREATETABLE-STORAGE-PARAMETERS
+  https://www.postgresql.org/docs/17/sql-altertable.html
+Storage accounting includes indexes; dead-row reuse and physical shrink differ:
+  https://supabase.com/docs/guides/platform/database-size
+File objects require separate backup from database metadata:
+  https://supabase.com/docs/guides/platform/backups

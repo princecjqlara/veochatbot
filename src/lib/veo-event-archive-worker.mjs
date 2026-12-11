@@ -33,6 +33,32 @@ async function immutableUpload(db, bucket, manifest, bytes) {
 /** Called with a deadline-bound Supabase client. Concurrency is always one.
  * @returns {Promise<{archived_rows:number,batches:number,scans?:number,deferred?:boolean,skipped?:string}>}
  */
+/** Remove only grace-period-expired aborted manifests after both private objects
+ * are confirmed absent. Storage errors are never treated as absence. */
+export async function cleanupAbortedEventArchives(db, { graceHours = 72, maxManifests = 16 } = {}) {
+    assert(Number.isInteger(graceHours) && graceHours >= 24 && graceHours <= 24 * 30, 'Invalid archive cleanup grace');
+    assert(Number.isInteger(maxManifests) && maxManifests >= 1 && maxManifests <= 128, 'Invalid archive cleanup limit');
+    const candidates = await rpc(db, 'veo_event_archive_cleanup_candidates', {
+        p_grace: `${graceHours} hours`, p_limit: maxManifests
+    });
+    let removed = 0;
+    for (const manifest of candidates || []) {
+        let safe = true;
+        for (const bucket of buckets) {
+            const result = await db.storage.from(bucket).remove([manifest.object_path]);
+            if (result.error && !missing(result.error)) throw failure('cleanup', result.error);
+            const check = await db.storage.from(bucket).download(manifest.object_path);
+            if (check.error && !missing(check.error)) throw failure('cleanup-verify', check.error);
+            if (!check.error) { safe = false; break; }
+        }
+        if (safe) removed += await rpc(db, 'veo_event_archive_cleanup_finalize', {
+            p_ids: [manifest.id], p_grace: `${graceHours} hours`
+        });
+    }
+    return { candidates: (candidates || []).length, removed };
+}
+
+/** @returns {Promise<{archived_rows:number,batches:number,scans:number,deferred:boolean,skipped?:string}>} */
 export async function runEventArchive(db, options = {}) {
     const { enabled = false, manual = false, gzipLevel = 1 } = options;
     if (!enabled) return { skipped: 'disabled', archived_rows: 0, batches: 0 };

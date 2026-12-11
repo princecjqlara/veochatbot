@@ -23,7 +23,7 @@ export async function GET(request: NextRequest) {
         const scope = await dealReviewScope(request), params = request.nextUrl.searchParams;
         const contactId = params.get('contact_id'), sellerId = params.get('seller_id');
         if (!uuid(contactId) || !uuid(sellerId)) return reply({ error: 'Select a client and selling staff account.' }, 400);
-        const db = getSupabaseAdmin();
+        const db = getSupabaseAdmin(request.signal, 'receipts');
         // This is the same live Page, branch, seller and suspension check used
         // before accepting evidence uploads. Browser account lists are not authority.
         const access = checked(await readVeoRpc(db, 'veo_deal_review_context', { p_actor: scope.user_id, p_contact: contactId, p_seller: sellerId }, 20000));

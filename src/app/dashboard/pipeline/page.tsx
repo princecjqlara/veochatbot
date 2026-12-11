@@ -1,10 +1,14 @@
 'use client';
 
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSession } from 'next-auth/react';
 import { AlertCircle, Bot, CheckCircle2, ChevronDown, ChevronUp, CircleDashed, Filter, GitBranch, RefreshCw, Search, Users } from 'lucide-react';
 import Pagination from '@/components/Pagination';
 import LeadQualityBadge from '@/components/LeadQualityBadge';
 import type { Page } from '@/types';
+import { subscribeSharedJsonPolling, type SharedPollingSubscription } from '@/lib/shared-json-polling';
+import { responseError } from '@/lib/retry-after';
+import { subscribeLocalContactUpdates } from '@/lib/local-contact-events';
 import {
     CONTACT_PIPELINE_LABELS,
     CONTACT_PIPELINE_STAGES,
@@ -119,6 +123,9 @@ function contactReadiness(state: ChatbotState | null, progress: PipelineContact[
 }
 
 export default function PipelinePage() {
+    const { data: session } = useSession();
+    const pollingScope = session?.user.id ? JSON.stringify([session.user.id, session.user.role]) : '';
+    const polling = useRef<SharedPollingSubscription | null>(null), saving = useRef(false);
     const [pages, setPages] = useState<Page[]>([]);
     const [pageId, setPageId] = useState('');
     const [contacts, setContacts] = useState<PipelineContact[]>([]);
@@ -151,55 +158,59 @@ export default function PipelinePage() {
     }, [searchInput]);
 
     useEffect(() => {
-        void fetch('/api/pages')
+        const controller = new AbortController();
+        void fetch('/api/pages', { signal: controller.signal })
             .then(async (response) => {
                 if (!response.ok) throw new Error('Could not load your Pages');
                 return response.json();
             })
             .then((data) => {
+                if (controller.signal.aborted) return;
                 const availablePages = data.pages || [];
                 setPages(availablePages);
                 setPageId((current) => current || availablePages[0]?.id || '');
                 if (availablePages.length === 0) setLoading(false);
             })
             .catch((fetchError) => {
+                if (controller.signal.aborted) return;
                 setError(fetchError.message);
                 setLoading(false);
             });
+        return () => controller.abort();
     }, []);
 
-    const loadPipeline = useCallback(async () => {
-        if (!pageId) return;
-        setLoading(true);
-        setError('');
-        try {
-            const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
-            if (stage !== 'all') params.set('stage', stage);
-            if (detailsFilter === 'with_details') params.set('details', detailsFilter);
-            if (search) params.set('search', search);
-            const response = await fetch(`/api/pages/${pageId}/pipeline?${params}`);
-            const data = await response.json();
-            if (!response.ok) throw new Error(data.error || 'Could not load the pipeline');
-            const pipeline = data as PipelineResponse;
-            setContacts(pipeline.contacts);
-            setCounts(pipeline.stageCounts);
-            setTotal(pipeline.total);
-            setStageSync(pipeline.stage_sync);
-        } catch (fetchError) {
-            setError(fetchError instanceof Error ? fetchError.message : 'Could not load the pipeline');
-        } finally {
-            setLoading(false);
-        }
+    const loadPipeline = useCallback(async (signal: AbortSignal) => {
+        const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+        if (stage !== 'all') params.set('stage', stage);
+        if (detailsFilter === 'with_details') params.set('details', detailsFilter);
+        if (search) params.set('search', search);
+        const response = await fetch(`/api/pages/${pageId}/pipeline?${params}`, { signal });
+        const data = await response.json();
+        if (!response.ok) throw responseError(response, data.error || 'Could not load the pipeline');
+        if (!Array.isArray(data.contacts) || !data.stageCounts || !Number.isFinite(data.total)) throw Error('The complete pipeline is unavailable');
+        return data as PipelineResponse;
     }, [pageId, page, pageSize, stage, search, detailsFilter]);
 
-    useEffect(() => { void loadPipeline(); }, [loadPipeline]);
-    useEffect(()=>{
-        if(!pageId||savingContactId)return;
-        const tick=()=>{if(typeof document==='undefined'||!document.hidden)void loadPipeline();};
-        const timer=setInterval(tick,15_000);
-        window.addEventListener?.('focus',tick);
-        return()=>{clearInterval(timer);window.removeEventListener?.('focus',tick);};
-    },[pageId,savingContactId,loadPipeline]);
+    useEffect(() => {
+        if (!pageId || !pollingScope) return;
+        setLoading(true);
+        const resource = JSON.stringify(['pipeline', pageId, page, pageSize, stage, search, detailsFilter]);
+        const subscription = subscribeSharedJsonPolling(pollingScope, resource, {
+            load: loadPipeline,
+            onPending: () => { if (!saving.current) { setLoading(true);setError(''); } },
+            onData: pipeline => {
+                if (saving.current) return;
+                setContacts(pipeline.contacts);setCounts(pipeline.stageCounts);setTotal(pipeline.total);setStageSync(pipeline.stage_sync);setLoading(false);setError('');
+            },
+            onError: e => { if (!saving.current) { setError(e instanceof Error ? e.message : 'Could not load the pipeline');setLoading(false); } }
+        }, { intervalMs: process.env.NEXT_PUBLIC_VEO_LOCAL_BACKEND === 'true' ? 300_000 : 15_000, immediate: true });
+        polling.current = subscription;
+        return () => { subscription.stop();if (polling.current === subscription) polling.current = null; };
+    }, [pollingScope, pageId, page, pageSize, stage, search, detailsFilter, loadPipeline]);
+    useEffect(() => {
+        if (!pageId || !pollingScope || process.env.NEXT_PUBLIC_VEO_LOCAL_BACKEND !== 'true') return;
+        return subscribeLocalContactUpdates(pageId, () => polling.current?.invalidate());
+    }, [pageId, pollingScope]);
 
     const totalContacts = useMemo(
         () => Object.values(counts).reduce((sum, count) => sum + count, 0),
@@ -208,6 +219,7 @@ export default function PipelinePage() {
 
     async function updateStage(contactId: string, nextStage: ContactPipelineStage) {
         const previous = contacts;
+        saving.current = true;
         setSavingContactId(contactId);
         setContacts((items) => items.map((contact) => contact.id === contactId
             ? { ...contact, pipeline_stage: nextStage, pipeline_stage_source: 'manual', pipeline_stage_updated_at: new Date().toISOString() }
@@ -220,12 +232,13 @@ export default function PipelinePage() {
             });
             const data = await response.json();
             if (!response.ok) throw new Error(data.error || 'Could not update stage');
-            await loadPipeline();
         } catch (updateError) {
             setContacts(previous);
             setError(updateError instanceof Error ? updateError.message : 'Could not update stage');
         } finally {
+            saving.current = false;
             setSavingContactId('');
+            polling.current?.invalidate();
         }
     }
 
@@ -249,7 +262,7 @@ export default function PipelinePage() {
                     >
                         {pages.map((connectedPage) => <option key={connectedPage.id} value={connectedPage.id}>{connectedPage.name}</option>)}
                     </select>
-                    <button onClick={() => void loadPipeline()} disabled={loading || !pageId} className="btn-wireframe flex h-10 items-center gap-2 bg-white">
+                    <button onClick={() => polling.current?.refresh()} disabled={loading || !pageId} className="btn-wireframe flex h-10 items-center gap-2 bg-white">
                         <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /> Refresh
                     </button>
                 </div>

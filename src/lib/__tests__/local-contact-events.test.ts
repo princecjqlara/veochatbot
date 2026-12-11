@@ -28,4 +28,12 @@ describe('local contacts live updates',()=>{
         for(let i=0;i<8;i++){FakeEvents.instances.at(-1)?.onerror?.();vi.advanceTimersByTime(Math.min(30000,1000*2**Math.min(i,5)));}
         expect(refresh.mock.calls.length).toBeGreaterThan(0);expect(FakeEvents.instances).toHaveLength(9);stop();expect(vi.getTimerCount()).toBe(0);
     });
+    it('uses a five-minute fallback and does not reload hidden screens',()=>{
+        vi.useFakeTimers();vi.stubGlobal('EventSource',FakeEvents);
+        const page={hidden:false,addEventListener:vi.fn(),removeEventListener:vi.fn()};vi.stubGlobal('document',page);
+        const refresh=vi.fn(),stop=subscribeLocalContactUpdates('page-a',refresh);
+        vi.advanceTimersByTime(30000);expect(refresh).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(270250);expect(refresh).toHaveBeenCalledOnce();
+        page.hidden=true;vi.advanceTimersByTime(300000);expect(refresh).toHaveBeenCalledOnce();stop();expect(vi.getTimerCount()).toBe(0);
+    });
 });

@@ -15,7 +15,7 @@ export function subscribeLocalContactUpdates(pageId: string, refresh: () => void
         };
     };
     // Refresh even after missed NOTIFY messages or a sleeping/background browser.
-    const fallback = setInterval(update, 30000);
+    const fallback = setInterval(() => { if (!document.hidden && (typeof navigator === 'undefined' || navigator.onLine !== false)) update(); }, 300000);
     const visible = () => { if (!document.hidden) update(); };
     document.addEventListener('visibilitychange', visible);open();
     return () => { stopped = true;stream?.close();clearTimeout(reconnect);clearTimeout(coalesce);clearInterval(fallback);document.removeEventListener('visibilitychange',visible); };

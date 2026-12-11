@@ -1,0 +1,167 @@
+Calendar compaction operation and recovery
+
+Target: existing Supabase project mjuluaqrvbnycisnarzi.
+The runner verifies all configured credential routes without printing secrets.
+Private receipts and compressed backups: .vercel/calendar-compaction/.
+
+Commands
+
+  node scripts/release-calendar-compaction.mjs status
+  node scripts/release-calendar-compaction.mjs validate-local
+  node scripts/release-calendar-compaction.mjs preflight
+  node scripts/release-calendar-compaction.mjs install
+  node scripts/release-calendar-compaction.mjs backup
+  node scripts/restore-calendar-backup-local.mjs
+  node scripts/release-calendar-compaction.mjs run
+  node scripts/release-calendar-compaction.mjs cutover
+  node scripts/release-calendar-compaction.mjs verify-live
+  node scripts/verify-storage-followup.mjs --calendar-compaction
+  node scripts/release-calendar-compaction.mjs rollback
+  node scripts/release-calendar-compaction.mjs retire
+  node scripts/verify-calendar-compaction.mjs
+
+Production result, 2 December 2026
+
+Cutover completed at 13:09 UTC and retirement at 13:57 UTC. The retained compact
+calendar remains authoritative, with the original six-column public interface.
+Final independent checks found 361,892 retained rows, three valid ready indexes,
+the exact unique primary key, the expected server-only permissions and all four
+capture/reporting functions using the current storage. The original duplicate
+table and its two reverse-mirror triggers have been retired.
+
+Measured old/new relation bytes immediately before retirement:
+  Original representation:       164,085,760
+  Retained compact representation:124,821,504
+  Net calendar saving:            39,264,256 (39.26 MB, approximately 23.9%)
+
+The database measured 733,730,483 bytes while both representations coexisted,
+then 569,644,723 bytes after retirement. The 164,085,760-byte drop removes the
+staging duplicate; it must not be counted as an additional net format saving.
+Live traffic continued during staging. The independent final database size is
+still 69,644,723 bytes above the unchanged 500,000,000-byte application budget.
+
+All source and target rows were reconciled before cutover; a further complete
+live pass verified 354,734 rows. Writes after that pass remained synchronized
+transactionally until the original was retired. The final repeatable-read
+backup contains all 354,735 rows present at its snapshot. Every serialized
+field and exact primary key restored successfully into separate PostgreSQL 17
+storage, with zero mismatches. Later live records remain in compact storage;
+the backup is a snapshot rather than the current live state.
+
+Validation passed: 769 regression tests across 82 files, focused native PG17
+race/cutover/rollback/retirement tests, a second-step grouped-transaction lock
+test, TypeScript checks and actual Page/employee report equivalence checks.
+All eight normal application checks passed again after retirement, including
+a forced calendar refresh, employee reporting and exact archived-record
+retrieval. These canaries establish functional correctness, not p95 load-test
+claims. No recurring maintenance schedule or paid plan was added, and existing
+resource admission thresholds were retained. Retirement deferred when memory
+was below the existing threshold and proceeded after a fresh healthy sample.
+
+Private verification receipts are final-state.json, retire.json,
+application-checks.json, verify-live.json, reader-proof.json, backup.json,
+restore-backup.json and the native/full-regression logs in the receipt directory.
+
+Phases and source preservation
+
+Preparation is additive. It creates exact reversible codecs, a private compact
+table, a disabled maintenance control and source-to-copy synchronization triggers.
+The original table stays authoritative throughout copy and reconciliation.
+Normal source changes are mirrored in the same transaction, including updates,
+deletes and truncation. A mirror failure aborts the corresponding source change;
+it is never swallowed or treated as a successful write.
+
+The two normal writers use a stable dispatcher and a shared cutover advisory
+gate. The dispatcher chooses storage only after acquiring that gate. A writer
+already waiting when cutover happens therefore routes to the current format.
+The original writer's duplicate precedence is preserved: observed Facebook
+metadata may correct the timestamp/source of an outbound placeholder, and a
+later outbound placeholder does not overwrite the observed Facebook record.
+
+Backfill steps copy at most 250 source rows in key order. Source row share locks
+keep a concurrent correction from being overwritten by a stale backfill value.
+A busy row causes a clean deferral. Copying and checkpoint advancement commit
+together. Each step rechecks the existing resource limits and shared maintenance
+capacity, plus extra physical disk reserve for migration overlap and WAL.
+The local runner groups four existing steps into one short SQL request to
+reduce network round trips. A conflict in a later step rolls back the complete
+group, including its checkpoints. This grouped behavior is tested on native
+PostgreSQL 17 with a row lock in the second step. Each copy request therefore
+touches at most 1,000 source rows. The runner is serial, adds no schedule, and
+stops after 45 seconds, 500 steps, a completed phase or its first actual deferral.
+
+Verification steps compare all six retained source fields, including original
+message/client text and full timestamp precision. One pass covers every source
+row and a second pass covers every target row. New activity continues to mirror
+atomically between the two structures during these passes. A mismatch stops
+progress while leaving the original table available.
+
+After full reconciliation, the candidate's indexes may be packed once with
+REINDEX INDEX CONCURRENTLY. Copy order follows the old text key, which differs
+from binary-key order and can leave sparse index pages in the initial copy.
+This is a one-time staged build adjustment. The old table remains authoritative;
+the candidate heap, keys and index definitions are checked unchanged. The runner
+requires fresh headroom, temporary disk reserve, no other index build and no
+old transaction that could keep two index copies alive. It uses no blocking
+fallback and does not terminate another session. This is not a recurring job.
+
+At guarded cutover, the original moves to
+app_private.veo_calendar_messages_rollback. A compatibility view retains the
+public name and original six-column text interface. The reporting functions
+read the compact storage directly so normal report filters keep their indexes.
+The original remains synchronized through a reverse mirror until physical
+retirement. Report and writer permissions are preserved; anonymous and ordinary
+authenticated roles cannot read either the compatibility view or private table.
+Only the server role receives the view permissions and required decode calls.
+
+Immediate rollback is available while the phase is live. It restores the
+original table name and report readers, including activity captured after
+cutover. It retains the compact copy and resumes forward synchronization.
+The runner requires the same exclusive cutover gate and short table locks.
+No backend termination or blocking fallback is used if the gate is busy.
+
+Retirement is separate from cutover. It requires recent complete live
+reconciliation, successful normal application checks, a current consistent
+source backup, checksum/decompression verification and full restoration of
+that backup into local PostgreSQL 17. The source columns/dependencies and the
+reverse synchronization triggers are checked again under the cutover locks.
+The old physical source table is dropped only after these gates pass. The live
+compact table and exact identities remain. A brief source retirement is the
+point where old physical files can be released; logical copy percentages alone
+are not reclaimed database space.
+
+After retirement, immediate table-swap rollback is no longer available. Use the
+verified backup plus current compact storage for supervised reconstruction.
+Every live compact row still decodes into the complete original six-column
+record. Do not restore an older backup over newer compact data, replay webhooks,
+remove replay keys or treat an old backup as the current state. Reconstruct a
+separate original-shaped table, reconcile it against current compact records,
+route new writes safely, then switch only after complete verification.
+
+Backup and privacy
+
+The backup command reads a consistent repeatable-read snapshot in ordered
+1,000-row pages, using one connection and gzip level 1 locally. It stores every
+column in the database's original JSON serialization, with SHA-256, exact
+identity uniqueness and full decompression checks. Existing files are never
+overwritten. Failed attempts remain private and are not accepted as verified
+backups. The local restore command uses a separate uniquely named PostgreSQL 17
+database, restores every record, checks all serialized columns and the primary
+key, then removes that local test database and stops the test server.
+
+Keep compressed source backups and their receipts on durable independent
+off-device storage. A verified local backup does not establish an off-device
+copy. No external backup destination is selected automatically by these tools.
+Raw customer records and account secrets must not be copied into source control,
+console output, public Storage buckets or operation documentation.
+
+Capacity and honest accounting
+
+The 500 MB application budget and existing pressure thresholds are unchanged.
+Staging temporarily increases database size because both formats coexist.
+The runner reserves room for the remaining copy plus WAL/temporary overlap;
+it does not interpret free physical disk as spare database quota.
+Live traffic can change total database size during maintenance. Attribute the
+format saving to the measured old-versus-new relation bytes, and report the
+database's final independent size separately. Normal PostgreSQL free-row reuse
+does not itself prove immediate physical shrinkage.

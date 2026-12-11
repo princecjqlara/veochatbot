@@ -18,15 +18,17 @@ if (!process.env.NEXTAUTH_URL_INTERNAL?.trim()) {
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   ...(process.env.VEO_LOCAL_BACKEND === 'true' ? { distDir: '.next-laptop-production', typescript: { tsconfigPath: 'tsconfig.laptop-production.json' }, experimental: { cpus: 2, workerThreads: false } } : {}),
+  ...(process.env.VEO_LOCAL_TEST === 'true' ? { distDir: '.next-local-test', typescript: { tsconfigPath: 'tsconfig.local-test.json' }, experimental: { cpus: 2, workerThreads: false } } : {}),
   // Configure for ngrok
   async headers() {
     return [
       {
         source: '/:path*',
         headers: [
+          ...(process.env.VEO_LOCAL_TEST === 'true' ? [{ key: 'Content-Security-Policy', value: "connect-src 'self' ws://127.0.0.1:3210; img-src 'self' data: blob:; media-src 'self' blob:; frame-src 'none'; form-action 'self'; base-uri 'self'" }] : []),
           {
             key: 'Access-Control-Allow-Origin',
-            value: '*',
+            value: process.env.VEO_LOCAL_TEST === 'true' ? 'http://127.0.0.1:3210' : '*',
           },
         ],
       },

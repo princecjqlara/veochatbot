@@ -1,21 +1,35 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useSession } from 'next-auth/react';
 import Link from 'next/link';
-import { startAdaptivePolling } from '@/lib/adaptive-polling';
+import { subscribeSharedJsonPolling, type SharedPollingSubscription } from '@/lib/shared-json-polling';
+import { responseError } from '@/lib/retry-after';
 const mb = (bytes: number | null | undefined) => bytes == null ? 'Unavailable' : (bytes / 1000000).toFixed(1) + ' MB';
 export default function VeoStorageHealth({ compact = false }: { compact?: boolean }) {
-    const [data, setData] = useState<any>(null), [error, setError] = useState(''), [version, setVersion] = useState(0);
-    useEffect(() => startAdaptivePolling(async signal => {
-        try {
-            const response = await fetch('/api/workspace/storage-health', { cache: 'no-store', signal }), body = await response.json();
-            if (!response.ok || !['healthy', 'warning', 'critical', 'unknown'].includes(body.status)) throw Error('Database storage monitoring is unavailable. Check Collection health.');
-            if (!signal.aborted) { setData(body);setError(''); }
-        } catch (e) { if (!signal.aborted) setError(e instanceof Error ? e.message : 'Database monitoring unavailable');throw e; }
-    }, { intervalMs: 60000, maxDelayMs: 300000, immediate: true }), [version]);
+    const { data: session } = useSession();
+    const scope = session?.user.id ? JSON.stringify([session.user.id, session.user.role]) : '';
+    const polling = useRef<SharedPollingSubscription | null>(null);
+    const [data, setData] = useState<any>(null), [error, setError] = useState('');
+    useEffect(() => {
+        setData(null);setError('');
+        if (!scope) return;
+        const subscription = subscribeSharedJsonPolling(scope, '/api/workspace/storage-health', {
+            load: async signal => {
+                const response = await fetch('/api/workspace/storage-health', { cache: 'no-store', signal }), body = await response.json();
+                if (!response.ok) throw responseError(response, 'Database storage monitoring is unavailable. Check Collection health.');
+                if (!['healthy', 'warning', 'critical', 'unknown'].includes(body.status)) throw Error('Database storage monitoring is unavailable. Check Collection health.');
+                return body;
+            },
+            onData: body => { setData(body);setError(''); },
+            onError: e => { if ([401, 403].includes((e as { status?: number })?.status || 0)) setData(null);setError(e instanceof Error ? e.message : 'Database monitoring unavailable'); }
+        }, { intervalMs: 60000, maxDelayMs: 300000, immediate: true });
+        polling.current = subscription;
+        return () => { subscription.stop();if (polling.current === subscription) polling.current = null; };
+    }, [scope]);
     const healthy = data?.status === 'healthy' && data?.maintenance_healthy && data?.metrics_fresh && data?.resource_metrics_fresh && !data?.resource_pressure && !error;
     if (compact && (!data && !error || healthy)) return null;
     return <section aria-label="Database storage health" className={`rounded-xl border p-4 text-sm ${healthy ? 'border-slate-200 bg-white' : 'border-amber-300 bg-amber-50'}`}>
-        <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">{healthy ? 'Database is healthy' : 'Database needs attention'}</h2><button type="button" className="underline" onClick={() => setVersion(v => v + 1)}>Recheck</button></div>
+        <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">{healthy ? 'Database is healthy' : 'Database needs attention'}</h2><button type="button" className="underline" onClick={() => polling.current?.refresh()}>Recheck</button></div>
         {error && <p role="alert" className="mt-2">{error}</p>}
         {!data && !error && <p role="status" className="mt-2">Checking storage…</p>}
         {data && <div className="mt-2 space-y-1"><p>Database: {mb(data.database_bytes)} of a {mb(data.database_budget_bytes)} app budget. Data disk available: {mb(data.disk_available_bytes)} of {mb(data.disk_size_bytes)}.</p>

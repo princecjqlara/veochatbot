@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSession } from 'next-auth/react';
 import { loadTagOptions } from '@/lib/load-tag-options';
+import { startAdaptivePolling } from '@/lib/adaptive-polling';
 import { CheckSquare, Clock3, RefreshCw, Search, Send, Paperclip, X } from 'lucide-react';
 import Pagination from '@/components/Pagination';
 import { getSupabaseClient } from '@/lib/supabase';
@@ -145,19 +146,10 @@ export default function SevenDayContactsPage() {
     }, [search]);
 
     useEffect(() => {
-        const timer = setInterval(() => {
-            if (document.hidden) return;
+        return startAdaptivePolling(async () => {
             setNow(Date.now());
             setRefreshKey((value) => value + 1);
-        }, 60_000);
-        const onFocus = () => { if (!document.hidden) { setNow(Date.now()); setRefreshKey(value => value + 1); } };
-        window.addEventListener('focus', onFocus);
-        document.addEventListener('visibilitychange', onFocus);
-        return () => {
-            clearInterval(timer);
-            window.removeEventListener('focus', onFocus);
-            document.removeEventListener('visibilitychange', onFocus);
-        };
+        }, { intervalMs: 60_000 });
     }, []);
 
     useEffect(() => {

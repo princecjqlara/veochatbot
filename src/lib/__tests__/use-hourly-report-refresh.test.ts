@@ -26,3 +26,14 @@ it('does not overlap slow reads and stops automatic requests when disabled or un
     await act(async () => { finish(); view.update(createElement(Report, { refresh, enabled: false })); });
     await act(async () => { await vi.advanceTimersByTimeAsync(HOURLY_REPORT_REFRESH_MS * 2); }); expect(refresh).toHaveBeenCalledTimes(1);
 });
+it('keeps an overdue refresh due while offline and refreshes once after reconnecting', async () => {
+    vi.useFakeTimers();const { tab } = browser(), refresh = vi.fn();
+    const connection = { onLine: false };vi.stubGlobal('navigator', connection);
+    await act(async () => { view = create(createElement(Report, { refresh })); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(HOURLY_REPORT_REFRESH_MS * 2); });
+    expect(refresh).not.toHaveBeenCalled();
+    await act(async () => { connection.onLine = true;tab.dispatchEvent(new Event('online')); });
+    expect(refresh).toHaveBeenCalledOnce();
+    await act(async () => { tab.dispatchEvent(new Event('focus'));tab.dispatchEvent(new Event('online')); });
+    expect(refresh).toHaveBeenCalledOnce();
+});

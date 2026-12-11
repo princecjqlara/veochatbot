@@ -7,7 +7,10 @@ import { veoEventReplay } from './veo-event-context';
 import { runBackgroundJob } from './background-run';
 import { requestDeadline } from './request-deadline';
 
-export async function receiveWorkspaceEvents(request: Request) {
+const INGEST_BATCH_SIZE = 50;
+let nextIngestErrorLogAt = 0;
+
+export async function receiveWorkspaceEvents(request: Request, afterPersist?: () => void) {
     const raw = await request.text(), secret = process.env.FACEBOOK_APP_SECRET;
     if (!secret || !verifyWebhookSignature(raw, request.headers.get('x-hub-signature-256') || '', secret)) return NextResponse.json({ error: 'Invalid signature' }, { status: 401 });
     let payload;
@@ -19,25 +22,47 @@ export async function receiveWorkspaceEvents(request: Request) {
     if (payload?.object !== 'page' || !Array.isArray(payload.entry) || payload.entry.some((entry: any) => !entry || typeof entry.id !== 'string')) {
         return NextResponse.json({ error: 'Invalid page event' }, { status: 400 });
     }
+    const events: Array<{ p_fb_page: string; p_key: string; p_at: string; p_payload: unknown }> = [];
+    const seen = new Set<string>();
+    for (const entry of payload.entry) {
+        for (const key of ['messaging', 'standby', 'changes']) {
+            if (entry[key] != null && !Array.isArray(entry[key])) return NextResponse.json({ error: 'Invalid page event array' }, { status: 400 });
+            for (const event of entry[key] || []) {
+                if (!event || typeof event !== 'object') return NextResponse.json({ error: 'Invalid page event' }, { status: 400 });
+                const at = messengerTimestamp(event.timestamp ?? entry.time);
+                if (at == null) continue;
+                const id = `${entry.id}:${key}:${event.message?.mid || createHash('sha256').update(JSON.stringify(event)).digest('hex')}`;
+                if (seen.has(id)) continue;
+                seen.add(id);
+                events.push({ p_fb_page: entry.id, p_key: id, p_at: new Date(at).toISOString(),
+                    p_payload: { object: 'page', entry: [{ id: entry.id, time: entry.time, [key]: [event] }] } });
+            }
+        }
+    }
+    if (!events.length) return NextResponse.json({ received: true }, { status: 200 });
     try {
         await requestDeadline(async signal => {
         const db = getSupabaseAdmin(signal, 'ingest');
-        const seen = new Set<string>();
-        for (const entry of payload.entry) {
-            for (const key of ['messaging', 'standby', 'changes']) for (const event of entry[key] || []) {
-                const at = messengerTimestamp(event.timestamp ?? entry.time);
-                if (at == null) continue; // Unknown event dates cannot be represented as launch-period history.
-                const envelope = { object: 'page', entry: [{ id: entry.id, time: entry.time, [key]: [event] }] };
-                const id = `${entry.id}:${key}:${event.message?.mid || createHash('sha256').update(JSON.stringify(event)).digest('hex')}`;
-                if (seen.has(id)) continue;
-                const saved = await db.rpc('veo_ingest_event', { p_fb_page: entry.id, p_key: id, p_at: new Date(at).toISOString(), p_payload: envelope });
-                if (saved.error) throw new Error('Event persistence unavailable');
-                seen.add(id);
-            }
+        for (let offset = 0; offset < events.length; offset += INGEST_BATCH_SIZE) {
+            const saved = await db.rpc('veo_ingest_events', { p_events: events.slice(offset, offset + INGEST_BATCH_SIZE) });
+            if (saved.error) throw Object.assign(new Error('Event persistence unavailable'), { code: saved.error.code });
         }
         }, 8000, request.signal);
+        // Persistence owns acknowledgment. A failed wake leaves the durable
+        // queue intact for the independent recovery worker.
+        try { afterPersist?.(); }
+        catch { console.warn('[WEBHOOK_WAKE] Recovery worker will pick up saved events'); }
         return NextResponse.json({ received: true }, { status: 200 });
-    } catch { return NextResponse.json({ error: 'Event persistence failed; retry required' }, { status: 503, headers: { 'Cache-Control': 'no-store', 'Retry-After': '30' } }); }
+    } catch (error) {
+        // Keep enough evidence to diagnose real failures without writing an
+        // event body, access token or a log entry for every repeated delivery.
+        if (Date.now() >= nextIngestErrorLogAt) {
+            nextIngestErrorLogAt = Date.now() + 60_000;
+            const code = (error as { code?: unknown })?.code;
+            console.warn('[WEBHOOK_INGEST] Persistence deferred', { code: typeof code === 'string' && /^[A-Z0-9_]{1,64}$/.test(code) ? code : 'INGEST_UNAVAILABLE', events: events.length });
+        }
+        return NextResponse.json({ error: 'Event persistence failed; retry required' }, { status: 503, headers: { 'Cache-Control': 'no-store', 'Retry-After': '30' } });
+    }
 }
 export async function processWorkspaceEvents(handler: (request: NextRequest) => Promise<Response>, origin: string, processingBudgetMs = 210000, options: { maxEvents?: number } = {}) {
     if (process.env.VEO_WORKSPACE_ENABLED === 'true') {

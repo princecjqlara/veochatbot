@@ -1,0 +1,210 @@
+Storage research: substantial savings with low ongoing load
+2 December 2026
+
+Recommendation
+
+The strongest candidate is a small active event queue, exact replay-protection
+records, and immutable compressed batches of completed event history. Use fast
+gzip, batch uploads to the existing private file store if its allowance permits,
+and keep calendar reporting data in PostgreSQL. Combine this with a staged
+evaluation of storing each exact message identity once, rather than repeating
+long identifiers in several records and indexes.
+
+This is an architecture recommendation, not a deployed migration. A controlled
+one-time migration is required. Low ongoing overhead is achievable by design;
+production CPU, query latency, API usage, and final savings still need a staging
+pilot. There is no measured guarantee that these changes reach the existing
+500 MB application budget.
+
+Where the space is
+
+A fresh read-only check measured 646,895,283 database bytes (646.90 decimal MB).
+The application budget is 500,000,000 bytes, so the gap is about 146.90 MB.
+This configured budget is not a verified Supabase account quota.
+
+The earlier audit at 00:55 UTC on the same day measured:
+  Event inbox, including indexes:          303.10 MB
+  Calendar message metadata and indexes:   152.79 MB
+  Contacts and indexes:                     52.44 MB
+  Receipt photo objects, stored separately: 17.69 MB / 79 files
+
+The event and calendar tables together account for roughly 70% of database
+bytes. Receipt photos are outside PostgreSQL; recompressing them will not solve
+the database-size problem. Event and calendar primary-key indexes alone were
+107.35 MB. These enforce real uniqueness and cannot simply be removed.
+
+Existing maintenance already reclaimed 61.05 MB through index compaction.
+Completed routing-value cleanup also made heap space reusable. These are past
+savings and must not be counted as a new opportunity. The previous event-heap
+measurement estimated 48.44 MB reusable, including previously free space.
+
+New experiment: favor fast compression
+
+One bounded, read-only block sample returned 1,877 completed events, including
+1,094 with already-retired payloads. The sample query took 661 ms, after 116 ms
+of health/plan queries. The approved plan contained only Limit and Sample Scan;
+it had no sorting, joining, hashing, or materialization that could spill files.
+Production compression, writes, uploads, and record deletion: zero.
+
+Compression and storage experiments ran locally on Node 22.14 / PGlite
+PostgreSQL 18.6. Production is PostgreSQL 17; local results do not establish
+production execution times or full-scale physical sizes.
+
+The sample was grouped by Page into 11 chunks, at most 500 rows and 256 KiB
+uncompressed per chunk. Raw serialized rows existed only in process memory.
+
+Setting       Compressed bytes   JSON reduction   Median local compression
+gzip level 1       230,324            82.02%                 6.27 ms
+gzip level 3       228,509            82.16%                 6.88 ms
+gzip level 6       218,022            82.98%                11.73 ms
+gzip level 9       212,309            83.42%                16.27 ms
+
+Input JSON totaled 1,280,855 bytes. Every decompressed byte matched the input.
+Fast gzip retained nearly all the benefit; level 9 took about 2.6 times as long
+for another 1.4 percentage points of JSON reduction. These timings are for the
+local machine, not Vercel. Compression ratio depends on future traffic.
+
+Accounting for exact replay protection materially changes the savings:
+  Local original table and production index shapes:          1,417,216 bytes
+  Exact-text replay ledger with its primary key:               778,240 bytes
+  Compressed in-database archives, including table overhead:    311,296 bytes
+  Ledger plus in-database archives:                          1,089,536 bytes
+
+Thus keeping everything inside PostgreSQL saved about 23.1% in this small lab,
+even though JSON compressed by 82%. External file storage leaves the ledger in
+PostgreSQL: its modeled database reduction is at most 45.1% in this lab BEFORE
+adding object metadata, manifest search indexes, authorization columns, and the
+active queue. The archived file bytes still exist and consume file allowance.
+Neither percentage is a whole-database production savings estimate.
+
+Stored archive blobs were read back from the local database, decompressed,
+checked for complete byte equality, and checked against row counts/checksums.
+No full application migration, production archive reader, or replay transition
+was implemented or validated by this experiment.
+
+How to keep ongoing work small
+
+1. Compress only settled completed events, after durable ingestion. Never make
+   webhook acknowledgement, receipt submission, or live messages await gzip
+   or a file upload. Keep pending work and frequently used reports indexed.
+
+2. Start with one worker, 250-500 rows per chunk, and a 256 KiB uncompressed
+   ceiling. Skip oversize records for separate handling. Use asynchronous gzip
+   level 1 in deployed code; the synchronous calls above were local benchmarks.
+   Compress each immutable chunk once. Avoid one file or request per message.
+
+3. Use an indexed eligibility/checkpoint query rather than OFFSET, repeated
+   counts, or a full-history scan on each invocation. Batch fetch and pointer
+   updates. Do not keep a database transaction open during file network I/O.
+   Avoid adding an additional index without including its bytes and write cost
+   in the net saving. A record-count cap alone does not bound query execution.
+
+4. Reuse the existing capacity controls and maintenance lock. Defer on stale
+   host metrics, CPU/memory pressure, insufficient physical disk, or contention.
+   Stop cleanly on a short time budget. Resume from a durable checkpoint with
+   bounded retries and backoff; honor a provider's Retry-After response.
+
+5. Prefer an hourly or less frequent background schedule if measured completion
+   volume allows it. Hourly means 24 scheduled invocations/day versus 1,440 for
+   another minute cron. Choose the batch budget from actual arrival volume so
+   eligible backlog does not grow indefinitely. Use both locking and idempotent
+   progress, since scheduled delivery can be missed or duplicated.
+
+6. Run the initial historical migration from a supervised local runner, with
+   the same database limits, to avoid Vercel migration invocations and CPU.
+   This still uses database I/O, connections, WAL and file-store requests;
+   moving the runner does not eliminate those costs. Keep concurrency one.
+
+7. Keep daily calendar counts, response timestamps and financial reads in SQL.
+   Fetch a specific authorized archive chunk only for detailed old history.
+   Cache only within the proper authorization scope; never make a private
+   history cache public. No fresh Facebook, Telegram, or AI API request is
+   needed to compress existing stored data.
+
+Lossless identity and archive requirements
+
+Preserve exact message IDs, webhook channel distinctions, non-message fallback
+event keys, timestamps, and every currently available field. Do not replace
+exact equality with a truncated or probabilistic hash. A calendar record does
+not prove an event was processed: its capture trigger can run at ingestion,
+before processing. Repeated text under different message IDs is not duplicate
+history. Do not shorten the current retention policy.
+
+A promising second phase is a canonical message-identity row shared by event
+processing and calendar metadata, with channel-specific processing markers.
+Use lossless encodings only when byte-for-byte reversibility is proven, with
+an exact fallback for other ID formats. Existing samples demonstrated reversible
+base64url IDs, but a complete production codec and migration are untested.
+Measure its keys, indexes and added lookups before choosing it.
+
+For any archive migration, upload first, download and verify all bytes/counts,
+then atomically commit pointers and replay protection while checking that each
+source row is unchanged and still completed. A failed verification or changed
+row leaves the source intact. Retry must not replay customer messages or omit
+records. Reader/export changes and tenant/Page/team authorization must work
+before any source retirement. Archive chunk contents must be filtered on the
+server according to current access, not exposed as a whole private Page file.
+
+Back up the archive files independently and prove a full restore: ordinary
+database backups contain Storage metadata, not the actual file objects.
+
+Approaches with weaker benefit or higher cost
+
+Native TOAST/LZ4: PostgreSQL already supports compression of sufficiently wide
+values. A previous local test of lower pglz thresholds found no size reduction;
+local LZ4 was unavailable. Changing the setting does not rewrite existing rows.
+There is no demonstrated high-impact saving here for this workload.
+
+More index rebuilding: recent compaction already captured the measured benefit.
+An index with zero recorded scans is not proof that it is unnecessary.
+
+VACUUM FULL / immediate full-table repack: mismatched to the low-load goal now.
+Ordinary vacuum makes space reusable and normally does not shrink database
+files. pg_repack requires substantial temporary space and brief exclusive
+locks. The previous audit's approximate 606 MB repack space plus the existing
+537 MB reserve exceeded its measured free space. Recheck headroom before any
+future rewrite; its potential saving alone would not close the 147 MB gap.
+
+Physical reclaim remains separate from compression. A paced migration into
+smaller structures may eventually allow the old event table to be retired,
+after dependency review, full reconciliation, a tested cutover, and verified
+rollback/restore coverage. Until physical files are released, reusable heap
+space is not an immediate reduction in the reported database size. Do not clear
+or raise the current capacity warning based on logical compression ratios.
+
+Implementation acceptance
+
+Choose a staged pilot only after measuring net database bytes including every
+ledger/index/manifest, file allowance, migration overlap, WAL and disk reserve.
+For a goal below 500 MB, demonstrate more than the current 146.90 MB gap plus
+measured growth headroom. Compare live ingestion and interactive p95 latency,
+database I/O, CPU/memory, connections, WAL and Vercel invocations/CPU against a
+baseline under representative load. Stop on pressure or rate-limit responses.
+No claim of zero overhead or permanent unlimited storage is supported.
+
+Evidence and sources
+
+Local aggregate benchmark:
+  .vercel/storage-research-20261202/low-load-benchmark.json
+Earlier aggregate audits:
+  .vercel/storage-research-20261202/results.json
+  .vercel/storage-research-20261202/layout.json
+  .vercel/storage-research-20261202/native-trial.json
+Existing maintenance reports:
+  docs/lossless-storage-compaction-2026-12-01.md
+  docs/message-storage-cleanup-2026-12-02.md
+
+PostgreSQL compression and vacuum behavior:
+  https://www.postgresql.org/docs/17/storage-toast.html
+  https://www.postgresql.org/docs/17/sql-altertable.html
+  https://www.postgresql.org/docs/17/routine-vacuuming.html
+pg_repack space/locking requirements:
+  https://reorg.github.io/pg_repack/
+Supabase storage metadata and file-backup distinction:
+  https://supabase.com/docs/guides/storage/schema/design
+  https://supabase.com/docs/guides/platform/backups
+Vercel schedules, duplicate delivery and function limits:
+  https://vercel.com/docs/schedules/cron-jobs/manage-cron-jobs
+  https://vercel.com/docs/functions/limitations
+Node compression threadpool and caching considerations:
+  https://nodejs.org/api/zlib.html#threadpool-usage-and-performance-considerations

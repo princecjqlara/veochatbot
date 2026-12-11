@@ -1,0 +1,268 @@
+Completed event archives in the current Supabase project
+2 December 2026
+
+Behavior
+
+The application now has a disabled-by-default archive worker and an owner-only
+exact-record reader. It uses the existing database/project. The worker creates
+two immutable gzip files, verifies their complete bytes and versions, then
+atomically exchanges unchanged inbox rows for compact exact replay identities.
+The second file lives in a separate private backup bucket in the same project.
+It protects against a missing/corrupt individual object; independent disaster
+backup requires the local backup command below and an off-device copy.
+
+This first release accepts only done events older than seven days whose payload
+is already empty under existing retention, whose lease is clear, and whose
+last_error is null. It preserves every currently retained column in the gzip
+archive. It does not shorten retention, remove recent message text, change
+pending event processing, delete contacts/photos/financial data, or remove
+calendar message metadata. Archive files contain only already-retired event
+metadata. This scope should be budgeted against the older-record pilot result;
+the 56% mixed-payload result is not a promise for this release.
+
+The exact source ID is reversibly encoded as binary, including its Page/channel
+and any fallback event key. There is no truncated-hash equality. Ingestion and
+retirement coordinate using transaction-scoped locks before source row locks.
+Database triggers protect both normal ingestion and direct service inserts.
+Disabling new archiving leaves these replay guards and archive reads active.
+
+Every batch is at most 250 rows and 256 KiB of uncompressed JSON. The hourly
+worker processes at most four batches, serially, within a 20-second work budget.
+It scans bounded heap ranges, remembers its place, and wraps after each sweep.
+No extra large index is built on the event inbox. Existing resource pressure
+and disk limits gate each selection, preparation and commit. A Vercel cron at
+minute 17 adds 24 scheduled requests/day, returning before database access when
+disabled. Local backfill uses the same checks without Vercel invocations.
+
+No database transaction spans file network I/O. A durable staged manifest and
+expiring worker lease make uploads resumable. A retry cannot overwrite an object
+or retire a changed/requeued row. Missing uploads leave source records in place.
+An uncertain commit response leaves the files alone and is reconciled through
+the durable manifest. Both file versions must remain unchanged through readback
+and commit. Aborted files remain tracked for supervised cleanup, not deletion
+on an ambiguous error.
+
+Compatibility
+
+Collection health and the dashboard retain historical timestamp high-water
+marks. Pending/error counts and calendar calculations remain in PostgreSQL.
+Demographic source lookups retain all their usable message text because only
+empty payloads are eligible. The archiver defers Pages with unfinished exports,
+including retryable failed exports, so their offset cursors do not shift.
+Creation of a new export is serialized with the short retirement transaction.
+
+The API GET /api/workspace/event-archives?page_id=...&event_key=... requires a
+signed-in current owner and verifies Page/tenant access in SQL before and after
+the download. It returns exactly one validated record. It never exposes a file
+URL or an entire Page archive. Restrictive Storage policies prevent broad
+existing client policies from exposing either archive bucket.
+
+Files
+
+  supabase/migrations/202612020002_veo_completed_event_archives.sql
+  src/lib/veo-event-archive-codec.mjs
+  src/lib/veo-event-archive-worker.mjs
+  src/app/api/cron/event-archives/route.ts
+  src/app/api/workspace/event-archives/route.ts
+  scripts/release-event-archives.mjs
+
+Release sequence
+
+1. Run:
+     node scripts/release-event-archives.mjs validate-local
+   This runs codec, deployment regression, TypeScript and production-build
+   checks. Private logs and the matching source fingerprint are recorded in
+   .vercel/event-archive-release/.
+
+2. Before installing archive Storage policies, complete the real PostgreSQL
+   17/private-file pilot with the same .env.local project credentials:
+     node scripts/pilot-event-archive.mjs run
+   Its capacity deferral must be respected; stale metrics and CPU pressure are
+   not reasons to loosen thresholds. Inspect its storage/restore measurements
+   and source-read canaries. These are bounded canaries, not proof of app-wide
+   p95 latency under representative load. The copy-only pilot intentionally
+   requires the pre-installation Storage policy baseline.
+
+3. Run:
+     node scripts/release-event-archives.mjs preflight
+   This requires healthy fresh resources and a matching local validation. It
+   installs the schema only inside a rolled-back transaction. A changed reader
+   implementation or insufficient permissions fails the probe without changes.
+
+4. Run:
+     node scripts/release-event-archives.mjs apply
+   A recent matching preflight is required. The schema installs with its database
+   gate OFF, and the tool creates/checks both private buckets. No source event
+   is moved. Deploy the declared application files with
+   VEO_EVENT_ARCHIVE_ENABLED=false; exclude unrelated local checkout changes.
+
+5. Run:
+     node scripts/release-event-archives.mjs enable
+   It requires a recent successful live pilot, matching local checks, deployed
+   authenticated reader/worker routes, fresh healthy resources and a two-bucket
+   restore/private-access probe. Probe files are removed. This opens the DB gate;
+   the application gate remains separate.
+
+6. Run one supervised batch group locally:
+     node scripts/release-event-archives.mjs run
+   Recheck collection health, normal ingestion, receipts, exports and calendar
+   reads. Compare database I/O, memory/CPU and query latency to a baseline.
+   Only then set VEO_EVENT_ARCHIVE_ENABLED=true in the host environment and
+   redeploy for hourly upkeep. Capacity deferral leaves the batch resumable.
+   Repeated local runs can drain backlog in healthy windows; do not parallelize.
+
+Stop / status
+
+  node scripts/release-event-archives.mjs status
+  node scripts/release-event-archives.mjs disable
+
+The stop command prevents new movement. It does not disable exact replay
+protection or remove either verified file. A committed archive must not be
+removed by dropping its table/trigger or deleting its Storage objects.
+
+Independent file backup and recovery
+
+  node scripts/release-event-archives.mjs backup
+  node scripts/release-event-archives.mjs verify-backup
+
+The backup command copies at most 64 new committed files per invocation to
+.vercel/event-archive-backups/ and preserves a complete manifest. Re-run until
+the receipt says complete. Existing local files must match their recorded
+checksums; they are never overwritten silently. Copy this directory to durable
+off-device storage along with the database backup. Supabase database backups
+contain file metadata, not the actual archive bytes.
+
+After restoring the database, restore missing files to this same project with:
+  node scripts/release-event-archives.mjs restore-files
+
+Every local file is decompressed and verified before upload. Current database
+manifest identity must match the backup. Existing objects are checked and never
+overwritten if their bytes differ. Newly restored objects are read back and
+verified. This operation restores file objects; it does not replay webhooks or
+requeue completed customer work.
+
+Storage accounting
+
+The compact keys, manifests, two sets of file metadata, backup files, and active
+queue all count toward actual usage and must be included in live measurements.
+Database files normally retain deleted tuple space for reuse. This release does
+not run VACUUM FULL, repack, truncate a business table or claim immediate physical
+database shrinkage. A later physical cutover requires its own measured headroom,
+dependency review, full reconciliation and tested rollback. Capacity warnings
+and the 500 MB application budget remain unchanged.
+
+The live pilot has repeatedly deferred on this host's resource pressure or
+unavailable current monitoring. Implementation and local checks can complete
+while production movement remains off. No rollout result should claim storage
+has been reclaimed before movement and physical measurements actually prove it.
+
+Implementation validation and current rollout state
+
+Local validation completed successfully on 2 December 2026:
+  - 764 regression tests in 81 files passed, including the archive worker,
+    SQL transactions, duplicate guard, owner reads and cron authorization.
+  - Seven additional codec/restore/SQL-pointer tests passed.
+  - The archive cron tests passed again after a test-hook return-type fix.
+  - Full TypeScript validation and the optimized Next.js production build passed.
+
+The validation receipt and private logs are in:
+  .vercel/event-archive-release/validate-local.json
+
+Production activation, 2 December 2026
+
+An isolated deployment was built from the exact current production source,
+verified against 1,337 deployed source files. Only archive additions and its
+test/cron configuration were overlaid. Unrelated working-copy changes and
+local environment files were excluded. The final deployment passed 748
+regression tests, TypeScript validation and its production build:
+  https://veochatbot-p87qzgb3v-bigclicklara-2607s-projects.vercel.app
+
+After host recovery, the real PostgreSQL 17/private-file pilot passed for 2,511
+source records in 11 chunks. All exact identities and downloaded bytes restored,
+cross-tenant access was rejected, and the temporary bucket/tables were removed.
+The sample's compact-pointer database footprint was 46.96 percent smaller,
+excluding the second backup copy and migration overlap. This mixed-payload
+sample must not be presented as a whole-database or first-release saving.
+
+The guarded schema preflight, disabled installation and two-bucket private
+restore probe passed. Deployment dpl_34rmnvmJA1vj38sua5Xxn1YomQ62 was promoted
+to https://veochatbot.vercel.app; both the database gate and the production
+VEO_EVENT_ARCHIVE_ENABLED flag are enabled. The current Supabase project is
+still mjuluaqrvbnycisnarzi. No paid plan or database destination changed.
+
+One supervised local run committed 323 records; one production cron invocation
+committed 176 more in 6.38 seconds. Both runs stopped on a normal deferral.
+The six committed archives contain 499 records: 213,387 original JSON bytes
+compress to 51,531 bytes per copy, or 103,062 bytes for both private copies.
+This is 75.85 percent JSON compression per copy, before compact identity and
+Storage metadata overhead. All 499 exact replay identities and both file
+versions were reconciled. A local backup of all six files also passed restore
+verification. One further staged record retains its source and resumes later.
+
+Production checks passed for authentication, current owner permissions, exact
+archive-record retrieval, receipt review reads, selected-Page December calendar
+and storage-health reads. Unauthenticated archive endpoints return 401.
+Hourly scheduling remains serial and limited to four small batches. No load
+test, repeated cron retry loop, physical table rewrite or paid upgrade was used.
+
+At activation, database physical size was approximately 648.4 MB. A subsequent
+verified online compaction reclaimed 59.08 MB from the event table, reducing
+database size from 654.5 MB immediately before maintenance to about 595.4 MB.
+Live traffic had continued growing the database between those measurements.
+All 356,476 pre-maintenance identities were verified, and settled history was
+byte-identical. Archiving remains active. The database is still above the
+unchanged 500 MB application budget; optional growth remains paused. Details:
+  docs/physical-storage-reclaim-2026-12-02.txt
+  .vercel/physical-reclaim-20261202/reclaim-complete.json
+
+Private final receipts:
+  .vercel/event-archive-release/activation-complete.json
+  .vercel/event-archive-release/live-data-verification.json
+  .vercel/event-archive-release/hourly-cron-check.json
+  .vercel/event-archive-release/staged-checks.json
+
+Optional stronger local compression, 2 December 2026
+
+After matching local release validation, supervised maintenance can use:
+  node scripts/backfill-event-archives.mjs run --groups 1 --gzip-level 3
+
+The default remains level 1. Both levels use the same gzip codec and reader.
+Only new files use the chosen level; interrupted staged files keep their
+original bytes. No schedule, batch/request budget, eligibility gate, replay
+identity or two-copy verification requirement changes. Detailed benchmarks
+and compatibility evidence: stronger-archive-compression-2026-12-02.txt.
+
+Recovery and request-load protection, 2 December 2026
+
+Live counter deltas identified 84.7 percent CPU IO wait and sustained swap
+paging while application queries were mostly idle. Supabase's service health
+check also reported the database, REST, Auth and Storage services unhealthy.
+The host has approximately 434 MiB RAM; PostgreSQL reserved 224 MiB for its
+shared cache. The existing project's shared_buffers override was set to 128 MiB
+to leave more RAM for its other services, with the original configuration saved
+privately for rollback. A single project restart was requested to apply it.
+The effective setting and a new server start time were verified. All four
+affected services recovered, owner sign-in passed, and measured IO wait fell
+to 3.86 percent over the subsequent observation interval. Five-minute load was
+0.31 at the final archive verification, below the unchanged admission limit.
+This recovery changes neither the paid plan nor any business data.
+
+Admission failures now use the same deferral handling as failures during a
+batch. On the first rate limit, timeout or capacity rejection, the worker stops
+and makes no lease-release request ahead of the cooldown. Durable leases expire
+after two minutes; a scheduled run already records its next eligible run one
+hour later. If lease release fails after a commit, confirmed progress remains
+reported and no automatic retry is added. A deferred cron response acknowledges
+the skip and advertises Retry-After: 3600. Regression coverage verifies that a
+rate-limited second upload leaves the original record intact and that a later
+run restores both verified copies before retiring that record.
+
+Host diagnostics and the saved configuration are private receipts under:
+  .vercel/database-load-recovery-20261202/
+
+References
+
+  https://www.postgresql.org/docs/17/functions-admin.html#FUNCTIONS-ADVISORY-LOCKS
+  https://www.postgresql.org/docs/17/trigger-definition.html
+  https://supabase.com/docs/guides/storage/security/access-control
+  https://supabase.com/docs/guides/platform/backups

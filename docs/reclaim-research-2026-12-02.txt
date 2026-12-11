@@ -1,0 +1,195 @@
+Further reclaim research
+2 December 2026
+
+Finding and recommendation
+
+The next substantial opportunity is a more compact representation of retained
+calendar metadata, rather than repeating physical compaction. A new local
+PostgreSQL 17.7 experiment preserved all fields of 100,000 synthetic calendar
+records and exact duplicate rejection. It compared complete table/index bytes:
+
+  Representation                               Measured bytes   Reduction
+  Current text/UUID shape                         48,259,072        --
+  Reversible binary message IDs                   41,869,312       13.24%
+  Binary message/client IDs, compact flags         38,649,856       19.91%
+  Above plus an integer Page-reference dictionary 32,137,216       33.41%
+
+The last line includes 40,960 bytes for the dictionary table and its indexes.
+These four rows are alternative layouts, not additive savings. The three
+calendar lookup/reporting indexes and exact message uniqueness are included.
+
+The live calendar relation occupies 155,353,088 bytes. Applying the laboratory
+ratios to that size gives planning scenarios of about 20.6 MB, 30.9 MB and
+51.9 MB respectively. Those are illustrative scenarios, not measured production
+reclaim or a guarantee. Traffic distribution, index fill, migrations, permissions
+metadata, added indexes and physical cutover affect the actual result.
+
+For the low-load objective, start with a staged evaluation of the simpler
+19.91% candidate. It keeps existing Page UUIDs and avoids a new Page lookup on
+normal reads. Test the dictionary version as a second candidate if the larger
+saving is needed, after ensuring report scope is mapped once per request.
+Neither candidate has been installed in production during this research.
+
+The existing lossless completed-event archive remains the other main path:
+retire eligible completed inbox records in the already installed small batches,
+keep exact replay keys and verified files, then measure physical reclaim only
+after enough history has moved. The 249.66 MB event relation remains the largest
+relation, but it must not be treated as entirely removable. Pending/recent rows,
+retained source payloads, exact deduplication state and current readers remain
+required. Its previously reported 59.08 MB repack saving and the recent 4.91 MB
+contact-index saving are past savings and must not be counted again.
+
+Fresh physical measurements
+
+At 10:12 UTC the database measured 593,131,187 bytes, with about 1.087 GB free
+physical disk. The unchanged application budget is 500,000,000 bytes, leaving
+a roughly 93.1 MB gap. This configured app budget is not a verified account quota.
+The live data continues to change; the later codec check measured about 593.15 MB.
+
+Bounded pgstattuple_approx measurements returned:
+
+  Table                      Heap bytes  Live tuple share  Approx free bytes
+  Calendar messages          66,166,784       95.87%             2,095,444
+  Audit                      16,523,264       88.78%             1,316,804
+  Inquiry history jobs        6,873,088       87.68%               402,972
+  Outbound message events     2,048,000       46.14%             1,079,476
+  Knowledge chunks            1,056,768       47.90%               550,624
+
+The free-byte column totals about 5.45 MB across these heaps. It is an approximate
+reuse measurement, not an attainable or attributable physical saving. A compact
+table still needs page headers, row pointers, padding and operating headroom.
+Audit also had roughly 0.42 MB of dead tuple bytes. These estimates exclude
+unmeasured index bloat and TOAST contents. The knowledge-chunk heap is only part
+of that relation's 13.80 MB total; most of its storage is elsewhere in the relation.
+
+The event-inbox estimate hit the 1.5-second statement limit and was skipped,
+without extending the deadline or repeating a full-table measurement. There is
+no fresh claim for its complete free-space amount.
+
+The calendar's approximately 2.1 MB free heap space does not justify rewriting
+its 155.35 MB table/index relation solely to remove bloat. Most of its heap is
+live retained information. Representing that information more compactly offers
+more benefit than trying to vacuum it away.
+
+The system-schema check found:
+  Public application relations: approximately 565.86 MB
+  PostgreSQL catalog:             approximately 20.70 MB
+  Private application relations:  approximately 3.74 MB
+  Auth:                          approximately 1.21 MB
+  Storage object metadata:        approximately 1.19 MB
+  Cron schema:                    approximately 0.60 MB
+
+Cron job history is only about 0.55 MB, so clearing scheduler logs would not
+materially solve the database gap and would discard evidence. Catalog, Auth
+and Storage metadata must not be removed as if they were disposable cache.
+The separately measured WAL files were about 167.77 MB; WAL is physical disk
+usage outside pg_database_size. Reducing WAL would not close the app's measured
+database-size gap. No checkpoint, replication, backup or WAL setting was changed.
+
+Correctness tests
+
+The PostgreSQL 17 experiment tested:
+  - All 100,000 full records restored identically across every tested layout.
+  - The full-record SHA-256 agreed across layouts after restoring original IDs,
+    Page IDs, timestamps, direction and source.
+  - Exact duplicate inserts remained rejected.
+  - Exact message lookups used calendar indexes.
+  - Page-scoped monthly inbound and matched-response counts were identical.
+  - Canonical and noncanonical message formats retained their original values.
+  - Numeric IDs retained leading zeros, unsupported formats and Unicode through
+    an exact text fallback. Unsigned 64-bit boundary values also round-tripped.
+
+No truncated hash replaces identity equality. The codecs use reversible binary
+encodings only where an exact roundtrip is established. Unknown representations
+are retained verbatim. Compact boolean fields represent the existing two-value
+direction/source constraints; future value sets would require explicit review.
+PostgreSQL enums were not assumed to be smaller: each enum value occupies four
+bytes, which can be larger than these short direction labels.
+
+A separate read-only validation used four eight-block windows of the real
+calendar table. All 1,440 sampled complete records restored exactly, including
+all six retained columns. No sample records were written to reports or saved
+locally. In the sample:
+  Message-ID bytes: 126,720 text bytes -> 93,600 tagged binary bytes.
+  Client-ID bytes:   24,477 text bytes -> 12,960 tagged binary bytes.
+All sampled message IDs and client IDs qualified for canonical encoding.
+The sample covered four Pages; it is not a full-database audit, and future or
+unsampled formats still require the exact fallback.
+
+Query-cost findings and limits
+
+The first 100,000-row test's median scoped monthly response query timings were
+about 118.6 ms for the current shape, 93.9 ms for binary message IDs, 77.6 ms for
+the simpler compact layout, and 192.2 ms for a naive dictionary query.
+
+A second test resolved authorized Page IDs into integer references once before
+the dictionary report. All records and monthly counts still matched. That run
+measured about 143.8 ms for the dictionary report plus a 4.5 ms one-time mapping,
+versus 233.3 ms for its current-shape baseline. The large baseline variation
+shows these local timings are not stable production forecasts. They do show
+that query design matters: a smaller representation must not be adopted by
+adding an unnecessary repeated join inside message-history work.
+
+These are synthetic local query canaries, with a small local PostgreSQL buffer
+configuration. They are not real hosted CPU, I/O or p95 latency measurements,
+nor a complete application load test. The local research server was stopped
+after each run, and temporary tables/functions were rolled back or discarded.
+
+Required next implementation work
+
+1. Build a bounded copy-only pilot using real sampled calendar shapes and all
+   actual reader/writer/permission paths. Compare net bytes including every
+   index and mapping. Keep current reporting working throughout the pilot.
+2. Test captures from incoming webhooks and outbound records, duplicate arrivals,
+   overlapping Page scopes, timestamp precision and old/future ID formats.
+   Existing employee-profile joins to outbound messages also need exact equality.
+3. Back up and prove a full restore before source retirement. A staged dual-write
+   transition must prevent backfill from overwriting newer metadata corrections.
+4. Measure representative live report latency and ingestion overhead, then migrate
+   in short serial batches using the existing resource limits. Keep transactions
+   short and stop at the first real pressure, contention or provider rejection.
+5. Reconcile all original records and exact uniqueness before a brief cutover.
+   Account for the old table, candidate table, indexes, WAL and temporary overlap.
+   Recheck live physical disk and memory headroom immediately before every step.
+6. Release the old physical structures only after complete reconciliation and
+   tested rollback/restore coverage. Only the then-measured file difference is
+   reclaimed database space. These scenarios alone do not prove a size below
+   500 MB or permanent unlimited storage without an upgrade.
+
+Current research scope
+
+No production business row, schema definition, archive file, retention period,
+plan or schedule was changed for this research. The diagnostic extension was
+created inside a transaction and rolled back; its original installed state was
+verified afterwards. The live measurements respected the existing resource
+admission checks, one connection, 1.5-second statement deadlines, small working
+memory, and no parallel query workers. New local scripts passed syntax checks.
+
+Reproducible commands
+
+  node scripts/research-reclaim-headroom.mjs --inspect
+  node scripts/research-calendar-codec-sample.mjs
+  node scripts/research-calendar-layout-pg17.mjs
+  node scripts/research-calendar-layout-pg17.mjs --scope-once
+
+The native experiment requires the existing isolated PostgreSQL 17 tool/cluster
+directory and refuses to start if that local cluster is already in use.
+Aggregate receipts: .vercel/reclaim-research-20261202/.
+
+Primary research sources
+
+PostgreSQL page/row storage and alignment:
+  https://www.postgresql.org/docs/17/storage-page-layout.html
+Binary values and reversible encodings:
+  https://www.postgresql.org/docs/17/datatype-binary.html
+  https://www.postgresql.org/docs/17/functions-binarystring.html
+Enum values occupy four bytes:
+  https://www.postgresql.org/docs/17/datatype-enum.html
+Approximate physical tuple statistics and their limits:
+  https://www.postgresql.org/docs/17/pgstattuple.html
+Vacuum reuses space; a rewrite is required for general physical shrinkage:
+  https://www.postgresql.org/docs/17/routine-vacuuming.html
+Repack temporary-space requirements:
+  https://supabase.com/docs/guides/database/extensions/pg_repack
+Database bytes, WAL and physical disk are different measurements:
+  https://supabase.com/docs/guides/platform/database-size

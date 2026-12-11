@@ -35,9 +35,9 @@ async function metrics(){const disk=await fs.statfs(path.join(ROOT,'database'));
     disk_size_bytes:disk.blocks*disk.bsize,disk_available_bytes:disk.bavail*disk.bsize,memory_total_bytes:os.totalmem(),memory_available_bytes:os.freemem(),
     cpu_count:os.cpus().length,cpu_busy_fraction:cpuBusy,cpu_measurement:'CPU time delta over last second',resource_sample_epoch:Date.now()/1000};}
 async function authorized(actor,page){const scope=(await pool.query('SELECT public.veo_access_context($1) value',[actor])).rows[0].value;return Boolean(scope?.launch_at&&!scope.suspension&&scope.page_ids?.includes(page));}
-async function refresh(connection){if(connection.checking||connection.closed)return;connection.checking=true;try{
+async function refresh(connection,changed=true){if(connection.checking||connection.closed)return;connection.checking=true;try{
     if(connection.expires<=Date.now()/1000||!await authorized(connection.actor,connection.page)){connection.close();return;}
-    connection.res.write('event: refresh\ndata: {"refresh":true}\n\n');}catch{connection.close();}finally{connection.checking=false;}}
+    connection.res.write(changed?'event: refresh\ndata: {"refresh":true}\n\n':': keepalive\n\n');}catch{connection.close();}finally{connection.checking=false;}}
 async function listen(){if(stopping)return;listener=client(c,c.database,true);let failed=false;const reconnect=()=>{if(failed||stopping)return;failed=true;listener.end().catch(()=>{});for(const connection of connections)connection.close();retry=setTimeout(listen,5000);};
     listener.on('error',reconnect);listener.on('end',reconnect);listener.on('notification',message=>{for(const connection of connections)if(connection.page===message.payload&&!connection.timer)connection.timer=setTimeout(()=>{connection.timer=null;void refresh(connection);},150);});
     try{await listener.connect();await assertDatabase(listener,c);await listener.query('LISTEN veo_local_contacts');}catch{reconnect();}}
@@ -53,7 +53,7 @@ const server=http.createServer(async(req,res)=>{const url=new URL(req.url,'http:
             if(connections.size>=100)return reply(503,{error:'Live update capacity reached'});if(!await authorized(actor,page))return reply(403,{error:'Forbidden'});
             res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-store','connection':'keep-alive','x-accel-buffering':'no'});
             const connection={actor,page,expires,res,closed:false,timer:null,checking:false,close(){if(this.closed)return;this.closed=true;clearTimeout(this.timer);clearInterval(this.interval);connections.delete(this);res.end();}};
-            connections.add(connection);res.on('close',()=>connection.close());connection.interval=setInterval(()=>void refresh(connection),10000);await refresh(connection);return;
+            connections.add(connection);res.on('close',()=>connection.close());connection.interval=setInterval(()=>void refresh(connection,false),10000);await refresh(connection);return;
         }
         if(url.pathname.startsWith('/storage/v1/')){await assertDatabase(pool,c);return await files.handle(req,res,url,await body(req),admin);}
         reply(404,{error:'Unavailable'});

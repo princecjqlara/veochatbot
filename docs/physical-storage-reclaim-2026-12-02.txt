@@ -1,0 +1,65 @@
+Physical event-table storage reclaim
+2 December 2026
+
+The current Supabase project is mjuluaqrvbnycisnarzi. This maintenance uses
+pg_repack 1.5.2, supported by the existing PostgreSQL 17 instance. It does not
+change the paid plan, delete records or shorten retention.
+
+An initial physical audit measured about 51.9 MB of free space inside the event
+heap. Previously completed index compaction was excluded from new estimates.
+The matching native client was built from the pinned official pg_repack source
+and PostgreSQL frontend support sources. A local PostgreSQL 17 test verified
+exact unchanged rows, concurrent writes, foreign keys, RLS, trigger behavior,
+physical shrinkage, cleanup and safe deferral without cancelling another session.
+The live dry run also passed before the real table was touched.
+
+A lossless backup captured every column of all 356,476 original event records
+as the database serialized it. All 249,146,074 JSON bytes were recovered from
+the 46,519,190-byte gzip backup, including 200,836 settled historical records.
+The file is private and ignored by Git:
+  .vercel/physical-reclaim-20261202/event-inbox-before.jsonl.gz
+
+The one-time compaction used one worker, 4 MiB maintenance memory, no parallel
+database workers, no sorting of the main table, one-second lock admission and
+--no-kill-backend. No blocking fallback or background schedule was added. The
+archive gate was temporarily paused, then restored; live ingestion and normal
+application processing continued. The shared maintenance lock admitted only
+this operation during the native compaction.
+
+The native client completed in 64.34 seconds. During the final monitoring check,
+the host briefly exceeded its original admission headroom, so the wrapper
+reported a deferral. Reconciliation showed that the physical swap had already
+committed and cleanup had finished. No repeated compaction was started. The
+completed result is verified separately against the preserved source backup.
+
+Immediately measured event-table size, including indexes:
+  Before: 306,987,008 bytes
+  After:  247,898,112 bytes
+  Physical space reclaimed: 59,088,896 bytes (59.09 decimal MB)
+
+Database size was 654,456,499 bytes before maintenance and 595,433,139 bytes at
+the immediate reconciliation. These database totals also include concurrent
+application changes. The event-table measurements identify this operation's
+reduction. The database still exceeds the unchanged 500 MB application budget.
+
+Final verification passed for all 356,476 original event identities and all
+200,836 settled historical hashes. Overall, 356,438 rows were byte-identical;
+38 mutable records changed during live processing, and 13 new live records
+arrived. Schema, indexes, constraints, ownership, permissions, RLS and trigger
+definitions were preserved. No temporary repack tables/indexes remained. The
+maintenance extension was removed after verification, since it was not present
+before this task. The archive worker is enabled again.
+
+The independent final measurement attributed 59,080,704 reclaimed bytes
+(59.08 MB) to the event table after accounting for subsequent live growth.
+The final database measured about 595.4 MB. The unchanged 500 MB application
+budget still reports critical storage, and optional bulk growth stays paused.
+
+Private native test, preflight, backup, execution, independent verification,
+cleanup and application-check receipts are under:
+  .vercel/physical-reclaim-20261202/
+
+References
+  https://supabase.com/docs/guides/database/extensions/pg_repack
+  https://reorg.github.io/pg_repack/
+  https://www.postgresql.org/docs/17/routine-vacuuming.html

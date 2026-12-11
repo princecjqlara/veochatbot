@@ -7,6 +7,7 @@ vi.mock('next/dynamic', () => ({ default: (loader: () => Promise<any>) => {
     return (props: any) => { if (!Component) throw pending;return createElement(Component, props); };
 } }));
 vi.mock('next/navigation', () => ({ useSearchParams: () => m.params, useRouter: () => ({ replace: m.replace }) }));
+vi.mock('next-auth/react', () => ({ useSession: () => ({ data: { user: { id: 'worker', role: 'owner' } } }) }));
 vi.mock('next/link', () => ({ default: ({ href, children, ...props }: any) => createElement('a', { href, ...props }, children) }));
 import Page from './page';
 let view: ReactTestRenderer;

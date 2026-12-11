@@ -10,6 +10,10 @@ The laptop must stay awake, connected and signed in for this task to run. Moving
 
 ## Current state
 
+See the [December 4 workload audit](workload-audit-2026-12-04.md) for measured recurring work, loaded scheduler changes and backend changes awaiting deployment.
+
+The later [shared scheduler release](smart-scheduler-2026-12-04.md) adds bounded request batching, fresh empty-queue admission hints and five-minute verification sharing. Runtime status reports whether the live backend supports batching and counts actual job HTTP requests since the runner started.
+
 Configuration, credentials and state are private files under `D:\VEO-Local-Cron`. The production website is `https://veoworkspace.vercel.app`, owned by the `veoworkspace` project in the new account. On December 3, 2026 the missing production environment was restored and redeployed: both the homepage and `/api/auth/providers` returned **200**. The runner was relinked, verified that cloud cron definitions were empty, and resumed scheduled requests to the new domain.
 
 After the website becomes available, the runner checks the linked project's Vercel cron metadata and verifies that the new domain belongs to that project's production environment. It waits if the repository still links to the previous project, cloud schedules are still enabled, or ownership/scheduler state cannot be verified. Deploy this version's `vercel.json` (with `crons: []`) to remove those definitions, or disable Vercel cron in that project's settings. Changing the local file alone does not remove cron definitions from an older live deployment.
@@ -36,6 +40,8 @@ npm run cron:install
 
 `cron:configure` copies the current `.env.local` cron secret into the private scheduler configuration. It does not print the secret. It does not change any Vercel setting. The actual authorization is checked by the job route; a bad secret produces a recorded failure and backoff.
 
+The runner renews an expiring CLI login through the installed Vercel CLI's `whoami` command before verification. It uses the existing refresh credential, combines simultaneous renewal requests, and never prints credentials. An unavailable renewal or a real project permission error still closes the admission gate. This fixes the December 4 incident where the scheduler stopped after its short-lived access token expired. It does not require granting broader Vercel permissions.
+
 The current Vercel CLI account must be able to read the linked project to verify that cloud scheduling is disabled. Following a project transfer or creation of a replacement project, sign in with its owning Vercel account, link the repository to that project (`npx vercel link`), and set `.env.local`'s `CRON_SECRET` to that project's value. Restart with:
 
 ```powershell
@@ -59,6 +65,8 @@ npm run cron:start
 This mode requires the production server configuration's `phase` to be `production` and targets its fixed loopback application port. Use one scheduler owner; do not enable the separate prepared production runner at the same time. The isolated local-test pilot keeps all schedules disabled.
 
 Run state is in `state.json`; the most recent heartbeat and admission gate are in `status.json`. Skipped/disabled/recovery work is marked `skipped`, not successful. The scheduler skips missed intervals during sleep or downtime and lets durable application queues recover pending work. It does not bulk replay customer-facing jobs.
+
+A chatbot response with reason `workspace_mode` is rechecked after five minutes, including when an older backend omits a Retry-After header. Enabled chatbot work retains the existing minute schedule. After enabling the feature, automatic detection can take up to five minutes. The health job's automatic backoff is limited to one minute; the limit also corrects older persisted automatic delays on reload, while known provider Retry-After deadlines are preserved.
 
 The Windows task runs without saving a Windows password and does not run while the user is signed out. It uses Task Scheduler's `IgnoreNew` policy plus the runner lock, and restarts after failure. `cron:stop` disables future admissions and asks the runner to abort its in-flight HTTP requests; a request already committed by the server remains committed.
 

@@ -2,6 +2,10 @@
 
 A Next.js application for managing Facebook Page contacts, tags, messaging campaigns, and an AI-powered Messenger chatbot.
 
+For the isolated Windows PostgreSQL/PostgREST pilot, see [Local laptop pilot](docs/local-laptop-pilot.md). It uses separate local services and does not switch the production backend.
+
+For keeping the same Vercel address while moving the backend onto a laptop, see [Laptop production preparation](docs/laptop-production.md). The protected gateway, routing package and local scheduler are prepared separately from the sample pilot; migration is still gated by the readiness report.
+
 Recurring jobs use [local Windows cron](docs/local-cron.md), with their timings in `scripts/local-cron/jobs.json`. `vercel.json` registers no Vercel schedules. Check the laptop runner with `npm run cron:status`.
 
 The chatbot includes a per-Page RAG knowledge base for grounding replies in business information and uploaded photos/videos.
@@ -56,9 +60,9 @@ NEXTAUTH_URL=http://localhost:3000
 NEXTAUTH_SECRET=your-secret-key
 
 # Facebook OAuth
-FACEBOOK_CLIENT_ID=your-facebook-app-id
-FACEBOOK_CLIENT_SECRET=your-facebook-app-secret
-FACEBOOK_APP_SECRET=your-facebook-app-secret
+FACEBOOK_CLIENT_ID=1303511521581652
+FACEBOOK_CLIENT_SECRET=your-veo-app-secret
+FACEBOOK_APP_SECRET=your-veo-app-secret
 
 # Supabase
 NEXT_PUBLIC_SUPABASE_URL=your-supabase-url
@@ -115,6 +119,7 @@ Run the SQL schema from `database/schema.sql` in your Supabase SQL editor.
 Then run `database/migration_database_retention.sql` to install bounded campaign-history retention and automatic database maintenance.
 For production, also run `database/migration_database_control_plane.sql` to add schema-version tracking, database health snapshots, integrity constraints, and maintenance observability.
 Run `database/migration_conversation_export_jobs.sql` to enable durable background conversation exports and the Exports download page.
+For compressed completed-event history in the current Supabase project, follow [the archive implementation and release instructions](docs/completed-event-archives.txt). Keep `VEO_EVENT_ARCHIVE_ENABLED=false` until local validation, the live pilot, private-copy restore checks and the database rollout gate pass.
 Run `supabase/migrations/202610140001_chatbot_page_safeguards.sql` before deploying the chatbot Page safeguards. The existing follow-up cron checks webhook subscriptions and retries missing outcome tags on each enabled Page in rotation. Paginated history scans retain their original start time so edits made during a scan are checked on the next pass.
 Run `database/migration_chatbot.sql` to install per-Page chatbot settings, reply idempotency, and chatbot message attribution.
 Existing Supabase projects should apply `supabase/migrations/202609210003_chatbot_knowledge_rag.sql` to add the pgvector knowledge base. The main `database/schema.sql` already includes it for fresh installations.

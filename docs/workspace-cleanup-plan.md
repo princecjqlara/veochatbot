@@ -2,6 +2,17 @@
 
 Audited and cleaned 2026-11-04. This records the workspace layout and the cleanup completed without moving repositories or archived customer data.
 
+## This folder is VEO, not TOKKO
+
+`tokko-chatbot/` is only a historical local folder name. Everything in this checkout is the VEO product:
+
+- Git remote and Vercel project: `veochatbot` (`https://veoworkspace.vercel.app`).
+- Sign-in page: `src/components/VeoSignIn.tsx` (VEO workspace login, credentials only).
+- Database: the VEO Supabase project, enforced at runtime by `src/lib/veo-database-scope.ts`.
+- Facebook OAuth: the VEO primary Meta app `1303511521581652`, enforced by `src/lib/facebook-app-config.ts`.
+- Do not copy `.env.local` from, or run VEO with, the TOKKO checkouts (`../tokkodev/`, `../tokkodev-echo-fix/`); their credentials have been removed and they are a different product.
+- ESLint (`no-restricted-syntax` in `.eslintrc.json`) fails the build if new Tokko-named literals are added to VEO source. Historical compatibility constants that must keep reading old `tokko:`-prefixed data carry inline exceptions.
+
 ## Current layout
 
 - `../` is the VeoBot workspace root. It contains the small Express service, shared `data/` archives, reports, and generated assets.
@@ -19,6 +30,7 @@ Audited and cleaned 2026-11-04. This records the workspace layout and the cleanu
 3. Removed the old Supabase URL, anon/service keys, and Postgres URLs from the ignored TOKKOdev `.env.local`. No database rows or repository files were touched in that checkout.
 4. Kept TOKKOdev and its linked worktree in place because its checkout has uncommitted/ignored analysis work and registered worktree relationships. Its folder rename or deletion needs a separate, Git-aware archival move after its remaining consumers are accounted for.
 5. Kept historical references to the former project only in migration safety checks and the runtime guard that rejects it for VeoBot.
+6. 2026-12-10: Replaced the TOKKO-named local cron secret with a random VEO secret in `.env.local` and `D:/VEO-Local-Cron/config.json` (kept in sync), renamed the user-visible "Tokko teams" label to "VEO teams", switched new localStorage drafts and new campaign message-sequence rows to `veo:` / `__VEO_MESSAGE_SEQUENCE_V1__` names while permanently keeping backward-compatible reads of the historical TOKKO-prefixed data, and added the ESLint Tokko-name guard.
 
 ## Follow-up health audit
 

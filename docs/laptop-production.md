@@ -74,6 +74,27 @@ The verified bundle is under `D:\VEO-Production\backups\restore-rehearsal-202612
 
 ## Public connection and final cutover
 
+### Workload reductions verified on December 3
+
+The local backend now includes these changes:
+
+- A signed Facebook webhook wakes a bounded event worker after the events are saved. Concurrent deliveries share one wake task in the process, and the existing database lease coordinates separate workers. The independent scheduled worker handles retries, restarts and remaining backlog. Set `VEO_WEBHOOK_WAKE_ENABLED=false` to retain scheduled processing alone.
+- The general workspace job no longer repeats the dedicated event worker's queue drain.
+- Salary maintenance seeds yesterday once per worker instead of adding the same day back on every tick. Existing correction triggers, queue draining and financial rules remain in place. Six SQL checks cover all 36 workers, later corrections, day rollover, transaction rollback, authority preservation and checkpoint cleanup on account removal. The migration was applied only to the identified local database, with its original function definition retained under the private backup directory.
+- Live stream keepalives are comments rather than refresh events. Authenticated notifications still refresh the screens. Contacts use a five-minute fallback; the local pipeline also subscribes to notifications and uses a five-minute polling interval. Reconnection and visibility recovery remain enabled.
+- Matching health and pipeline consumers share an in-flight request and timer within the same browser tab, scoped by account, role and filters. A ten-widget check makes one health request per interval. This does not establish a percentage reduction for the whole system.
+- The database health job reports successful monitoring separately from a capacity warning. Its automatic failure backoff is capped at one minute, while explicit provider retry delays are still honored.
+
+The updated local application passed compilation, TypeScript validation, restart and acceptance checks. All 59 original accounts, 15 Pages and 264 file records remained present. Two authenticated streams received real invalidations, and their idle keepalives caused no screen refresh. All 841 application regression checks passed before the final checkpoint lifecycle refinement; the revised six-case SQL suite and 30 focused backend/routing checks also passed. Public artifact scanning found no private credentials.
+
+The updated separate frontend also passed compilation, TypeScript and HTTP checks: 25 UI routes, zero API handlers, and 187 scanned artifacts with no private credentials. Its home page, dashboard, dynamic contact page and JavaScript asset returned 200; authentication/workspace API paths and the pilot page returned 404. Run `npm run production:frontend:prepare`, `npm run production:frontend:build` and `npm run production:frontend:smoke` to prepare and check a fresh package. These commands do not deploy it.
+
+A fresh backup restored into a separate database with **191 tables, 1,011,637 records, ten sequence positions and 264 files**, with no checksum differences. The extra table holds daily salary checkpoints. The bundle is `D:\VEO-Production\backups\restore-rehearsal-20261203144504699`. It is on the same physical drive and still requires an off-device copy.
+
+Use `npm run production:status` for the local supervisor and `npm run production:readiness` for a local-only report of verified evidence and remaining cutover work. The existing `scripts/local-cron/runner.mjs` is the selected worker owner for cutover; its current live target remains unchanged during migration. After the final capture and public checks, its target changes to loopback. The older prepared laptop scheduler stays disabled.
+
+These changes do not switch the live database or remove customer history. The local copy remains a snapshot; final capture with source writers stopped is required before activating it. PostgreSQL and private files replace the hosted database/storage in the prepared runtime. The existing Supabase client package is retained as a transport adapter to local PostgREST; it does not require the Supabase hosted service in local mode.
+
 Vercel needs a stable, reachable HTTPS origin to forward traffic to this laptop. The vercel.app hostname stays unchanged. The origin hostname is only the connection behind Vercel.
 
 The existing ngrok endpoint can establish that connection, but its free plan has request and transfer allowances. Cloudflare Tunnel is another option and requires a domain in a Cloudflare account for a stable public hostname. A free domain delegated to Cloudflare can serve as the origin name. Self-hosted frp/rathole remove a tunnel provider's metering but require a reachable server with a public IP. No repository removes Vercel's quotas while requests still pass through Vercel.

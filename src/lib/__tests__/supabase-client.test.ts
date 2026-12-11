@@ -46,7 +46,8 @@ it('keeps calendar recovery independent of a failing background worker', async (
 });
 it.each([
     { purpose: 'calendar' as const, first: 'veo_calendar_inputs', second: 'veo_salary_report', queued: 'veo_scope' },
-    { purpose: 'reports' as const, first: 'veo_operations', second: 'veo_salary_report', queued: 'veo_business_insights' }
+    { purpose: 'reports' as const, first: 'veo_operations', second: 'veo_salary_report', queued: 'veo_business_insights' },
+    { purpose: 'receipts' as const, first: 'veo_deal_review_context', second: 'veo_deal_reviews_page', queued: 'veo_deal_review_access' }
 ])('limits concurrent $purpose reads and queues only its declared read RPCs', async ({ purpose, first, second, queued: queuedRpc }) => {
     const pending: Array<(response: Response) => void> = [];
     const fetcher = vi.fn(() => pending.length < 2 ? new Promise<Response>(resolve => pending.push(resolve)) : Promise.resolve(Response.json({ ok: true })));
@@ -82,6 +83,16 @@ it('retains outage protection on the report client without blocking ordinary hea
     expect((await reports.rpc('veo_salary_report')).error).not.toBeNull();
     expect((await reports.rpc('veo_salary_report')).error?.code).toBe('SUPABASE_CIRCUIT_OPEN');
     expect((await getSupabaseAdmin().rpc('veo_maintenance')).data).toBe(true); expect(fetcher).toHaveBeenCalledTimes(2);
+});
+it('fails closed on a real receipt database outage without replaying its save', async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ code: 'PGRST002', message: 'Database unavailable' }, { status: 503 }))
+        .mockResolvedValueOnce(Response.json(true));
+    vi.stubGlobal('fetch', fetcher);
+    const receipts = getSupabaseAdmin(undefined, 'receipts');
+    expect((await receipts.rpc('veo_submit_deal_review')).error).not.toBeNull();
+    expect((await receipts.rpc('veo_submit_deal_review')).error?.code).toBe('SUPABASE_CIRCUIT_OPEN');
+    expect((await getSupabaseAdmin().rpc('veo_maintenance')).data).toBe(true);
+    expect(fetcher).toHaveBeenCalledTimes(2);
 });
 it('gates an actual interactive database outage without blocking an independent healthy worker',async()=>{
     const fetcher=vi.fn().mockResolvedValueOnce(Response.json({code:'PGRST002',message:'Database unavailable'},{status:503}))

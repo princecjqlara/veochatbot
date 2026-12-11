@@ -1,0 +1,71 @@
+Lossless event retention and request audit
+3 December 2026
+
+Completed event payloads
+
+Migration 202612030002 removes the old seven-day payload-clearing statement
+from veo_storage_maintenance. Monitoring timestamps and cron-log cleanup still
+run. If archiving is disabled, unavailable, or deferred by the existing resource
+checks, original payloads stay in the database. Health and storage limits remain
+truthful; preserving data may consume more storage until archiving catches up.
+
+The existing archive selector, prepare function, and commit function now accept
+complete done events older than seven days. Pending/recent/leased/error events,
+unknown tenancy, unfinished exports, oversized rows and busy event identities
+remain protected by the existing exclusions. Selection stays within bounded
+64-block windows, at most 250 rows, with a 256 KiB uncompressed file ceiling.
+
+The original row_to_json serialization is retained without editing any field,
+including payload, timestamps, status, attempts and exact event identity. Both
+immutable private gzip objects must be downloaded, decompressed, checked against
+the complete source, and verified at unchanged object versions before the source
+rows are retired transactionally. The source row is compared again while locked.
+The existing archive reader and replay guards use the same codec and permissions.
+Independent local file backups remain necessary for project-wide disaster recovery.
+
+This preserves every field still present. It cannot reconstruct payloads cleared
+by earlier retention. General SQL/export/demographic readers keep their existing
+live-window behavior; full older records can be retrieved through the existing
+owner-only exact-event archive endpoint. This does not turn every report into an
+unbounded historical archive search or change recent message processing.
+
+Release
+
+  node scripts/release-event-archives.mjs validate-local
+  node scripts/release-lossless-event-retention.mjs preflight
+  node scripts/release-lossless-event-retention.mjs apply
+  node scripts/release-lossless-event-retention.mjs verify
+  node scripts/backfill-event-archives.mjs run --groups 8 --gzip-level 3
+  node scripts/release-event-archives.mjs backup
+  node scripts/release-event-archives.mjs verify-backup
+
+Use genuine fresh provider metrics and the existing capacity thresholds. The
+preflight rolls function changes back, checks unchanged permissions, and measures
+bounded source reads. The apply step requires matching regression/type/build
+receipts and an unchanged recent preflight. No customer event is dispatched.
+
+Request reductions
+
+The shared adaptive poll now pauses offline as well as in hidden tabs and keeps
+its due time across visibility/connectivity events. Rapid tab switching cannot
+force a burst of reads. Slow requests remain serial, failure backoff and explicit
+Retry-After cooldowns remain intact, and unmount aborts the active read.
+
+Pipeline uses one cancellable adaptive loop for initial/recurring reads, keeps
+its visible 15-second cadence, and refreshes once after a stage save. Demographic
+analysis uses adaptive polling only while queued/processing, stopping after it
+finishes. Seven-day contacts use one due-aware minute timer instead of separate
+focus/visibility refreshes. Sessions no longer refetch offline; hourly reports
+wait for connectivity without losing their overdue refresh.
+
+The historical route audit still identifies webhook failures/retries as the
+dominant load. Browser reductions are useful but cannot alone establish that all
+systems fit a free request allowance. Compression reduces bytes, not incoming
+webhook count. Local archival uses no Vercel function invocations, but PostgreSQL
+and object-storage operations still count against their own resource budgets.
+
+Application deployment remains separate from database release. A disabled public
+Vercel deployment cannot serve the pending browser/ingress fixes. An always-on
+laptop is an alternative worker/origin host once its specifications, restart
+recovery, durable acknowledgment, scheduler ownership and tunnel/domain setup
+have been verified. Do not run duplicate schedulers or send test customer events.

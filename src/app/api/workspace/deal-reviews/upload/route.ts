@@ -16,7 +16,7 @@ export async function POST(request: NextRequest) {
         const contact = form.get('contact_id'), seller = form.get('seller_id'), batch = form.get('request_id'), slot = form.get('slot'), kind = form.get('receipt_kind'), photo = form.get('photo');
         if (![contact, seller, batch].every(uuid) || !evidenceSlots.includes(slot as any) || !['closed', 'done'].includes(String(kind)) || !photo || typeof photo === 'string') throw Error('Select the contact and choose a stage, receipt or order photo');
         if (photo.size > 3 * 1024 * 1024) throw Error('Each evidence photo must be 3 MB or smaller');
-        const db = getSupabaseAdmin();
+        const db = getSupabaseAdmin(undefined, 'receipts');
         const context = dealChecked(await db.rpc('veo_deal_review_context', { p_actor: scope.user_id, p_contact: contact, p_seller: seller }));
         const bytes = new Uint8Array(await photo.arrayBuffer());receiptPhoto(photo, bytes);
         await requireStorageForReceipt(db);

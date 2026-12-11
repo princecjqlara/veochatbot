@@ -12,7 +12,7 @@ export const maxDuration = 90;
 const reply = (body: any, status = 200) => NextResponse.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
 export async function GET(request: NextRequest) {
     try {
-        const scope = await dealReviewScope(request), db = getSupabaseAdmin(), q = request.nextUrl.searchParams;
+        const scope = await dealReviewScope(request), db = getSupabaseAdmin(request.signal, 'receipts'), q = request.nextUrl.searchParams;
         if (q.get('auto_approval') === '1') return reply(dealChecked(await readVeoRpc(db, 'veo_team_auto_approval_setting', { p_actor: scope.user_id, p_enabled: null })));
         const id = q.get('review_id'), contact = q.get('contact_id'), offset = Number(q.get('offset') || 0), status = q.get('status') || 'all';
         if (id) {
@@ -34,7 +34,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
     try {
         if (request.headers.get('origin') !== request.nextUrl.origin) return reply({ error: 'Same-origin request required' }, 403);
-        const scope = await dealReviewScope(request), body = await request.json(), db = getSupabaseAdmin();
+        const scope = await dealReviewScope(request), body = await request.json(), db = getSupabaseAdmin(undefined, 'receipts');
         if (body.action === 'auto_approval') {
             if (!['manager', 'team_leader'].includes(scope.role)) return reply({ error: 'Manager or Team Leader access required' }, 403);
             if (typeof body.enabled !== 'boolean') throw Error('Choose an auto-approval setting');

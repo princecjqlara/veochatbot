@@ -14,6 +14,15 @@ describe('durable launch-period webhook processing', () => {
             'x-hub-signature-256': 'sha256=' + createHmac('sha256', secret).update(body).digest('hex')
         } });
     }
+    it('wakes only after all chunks persist and keeps the durable acknowledgment if waking fails',async()=>{
+        vi.stubEnv('FACEBOOK_APP_SECRET','test-secret');vi.spyOn(console,'warn').mockImplementation(()=>{});
+        const payload={object:'page',entry:[{id:'page',messaging:[{timestamp:Date.now(),message:{mid:'wake'}}]}]};
+        const wake=vi.fn(()=>{expect(mocks.rpc).toHaveBeenCalled();throw Error('wake unavailable');});
+        mocks.rpc.mockResolvedValueOnce({data:true});expect((await receiveWorkspaceEvents(inbound(payload),wake)).status).toBe(200);expect(wake).toHaveBeenCalledOnce();
+        wake.mockClear();mocks.rpc.mockResolvedValueOnce({error:{code:'57014'}});
+        expect((await receiveWorkspaceEvents(inbound(payload),wake)).status).toBe(503);expect(wake).not.toHaveBeenCalled();
+        expect((await receiveWorkspaceEvents(inbound({object:'page',entry:[]}),wake)).status).toBe(200);expect(wake).not.toHaveBeenCalled();
+    });
     it('acknowledges signed app-level notifications without database work or redelivery loops', async () => {
         vi.stubEnv('FACEBOOK_APP_SECRET', 'test-secret');
         for (const object of ['ad_account', 'permissions']) {
@@ -31,9 +40,29 @@ describe('durable launch-period webhook processing', () => {
         mocks.rpc.mockResolvedValueOnce({ data: true });
         expect((await receiveWorkspaceEvents(inbound(payload))).status).toBe(200);
         expect(mocks.rpc).toHaveBeenCalledOnce();
+        expect(mocks.rpc).toHaveBeenCalledWith('veo_ingest_events', { p_events: [expect.objectContaining({ p_fb_page: 'page-1', p_key: 'page-1:messaging:message-1' })] });
         mocks.rpc.mockResolvedValueOnce({ error: { code: 'SUPABASE_RATE_LIMITED' } });
         const response = await receiveWorkspaceEvents(inbound(payload));
         expect(response.status).toBe(503);expect(response.headers.get('retry-after')).toBe('30');
+    });
+    it('persists fifty events per transaction and retains retry on a failed later chunk', async () => {
+        vi.stubEnv('FACEBOOK_APP_SECRET', 'test-secret');
+        const payload = { object: 'page', entry: [{ id: 'page-1', messaging: Array.from({ length: 101 }, (_, i) => ({ timestamp: Date.now() - 1000, message: { mid: `message-${i}` } })) }] };
+        mocks.rpc.mockResolvedValue({ data: { accepted: 50, ignored: 0 } });
+        expect((await receiveWorkspaceEvents(inbound(payload))).status).toBe(200);
+        expect(mocks.rpc.mock.calls.map(([, args]) => args.p_events.length)).toEqual([50, 50, 1]);
+        mocks.rpc.mockReset().mockResolvedValueOnce({ data: { accepted: 50 } }).mockResolvedValueOnce({ error: { code: '55P03' } });
+        expect((await receiveWorkspaceEvents(inbound(payload))).status).toBe(503);
+        expect(mocks.rpc).toHaveBeenCalledTimes(2);
+    });
+    it('rejects malformed signed event arrays without partial persistence and accepts empty notifications without a database call', async () => {
+        vi.stubEnv('FACEBOOK_APP_SECRET', 'test-secret');
+        const valid = { timestamp: Date.now(), message: { mid: 'good' } };
+        for (const bad of [{ messaging: {} }, { messaging: [valid, null] }]) {
+            expect((await receiveWorkspaceEvents(inbound({ object: 'page', entry: [{ id: 'page-1', ...bad }] }))).status).toBe(400);
+        }
+        expect((await receiveWorkspaceEvents(inbound({ object: 'page', entry: [] }))).status).toBe(200);
+        expect(mocks.rpc).not.toHaveBeenCalled();
     });
     it('ends a stalled webhook batch within eight seconds and asks Meta to retry', async () => {
         vi.useFakeTimers();

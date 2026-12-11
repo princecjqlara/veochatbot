@@ -32,7 +32,7 @@ function getSupabaseServiceKey() {
 type GenericSupabaseClient = SupabaseClient<any, 'public', any>;
 
 let supabaseBrowserClient: GenericSupabaseClient | null = null;
-type Purpose = 'default' | 'access' | 'interactive' | 'ingest' | 'calendar' | 'reports';
+type Purpose = 'default' | 'access' | 'interactive' | 'ingest' | 'calendar' | 'reports' | 'receipts';
 const serverClients: Partial<Record<Purpose, GenericSupabaseClient>> = {};
 // A server request makes one attempt. Retrying at every layer multiplies load
 // during an outage; the gate allows one recovery probe after a short cooldown.
@@ -55,7 +55,12 @@ const calendarFetch = createSupabaseAvailabilityGate((input, init) => supabaseFe
 const reportFetch = createSupabaseAvailabilityGate((input, init) => supabaseFetch(input, init, 1), 2,
     ['veo_salary_report', 'veo_calendar_finance', 'veo_operations', 'veo_employee_profile',
         'veo_business_insights', 'veo_creative_inputs', 'veo_workflow_warnings']);
-const serverFetches = { default: adminFetch, access: accessFetch, interactive: interactiveFetch, ingest: ingestFetch, calendar: calendarFetch, reports: reportFetch };
+// Required deal evidence and saves must survive unrelated background failures.
+// Keep receipt concurrency bounded; only declared read RPCs may briefly wait.
+// Writes retain one attempt and never queue or replay automatically.
+const receiptFetch = createSupabaseAvailabilityGate((input, init) => supabaseFetch(input, init, 1), 2,
+    ['veo_deal_review_context', 'veo_deal_review_access', 'veo_deal_reviews_page', 'veo_storage_status']);
+const serverFetches = { default: adminFetch, access: accessFetch, interactive: interactiveFetch, ingest: ingestFetch, calendar: calendarFetch, reports: reportFetch, receipts: receiptFetch };
 
 export function getSupabaseClient(): GenericSupabaseClient {
     if (!supabaseBrowserClient) {

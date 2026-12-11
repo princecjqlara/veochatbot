@@ -9,11 +9,28 @@ const completeInput = (data: any) => data && requiredArrays.every(k => Array.isA
 const maySplit = (error: any) => ['57014', 'REPORT_BATCH_BUDGET'].includes(error?.code) || error?.message === 'Select one Page to complete this calendar';
 const unavailable = (error?: any) => Object.assign(new Error('A complete calendar read is temporarily unavailable'), { status: error?.code === '42501' ? 403 : 503 });
 const cooldown = (error: any) => error?.code === '57014' ? new Promise(resolve => setTimeout(resolve, 2100)) : Promise.resolve();
+function calendarReadTimeout(error: any): boolean {
+    if (error instanceof DatabaseReadTimeout) return true;
+    if (!error || typeof error !== 'object') return false;
+    // The SDK can replace a transport exception's code with an empty string.
+    // Only timeouts enter the existing scope-probe/retry path. Admission,
+    // rate-limit, permission and ordinary network failures still fail fast.
+    if (error.code) return ['57014', 'SUPABASE_REQUEST_TIMEOUT', 'SUPABASE_UPSTREAM_504', 'SUPABASE_UPSTREAM_522', 'SUPABASE_UPSTREAM_524'].includes(error.code);
+    return error.name === 'TimeoutError' || /Supabase request timed out|TimeoutError|(?:statement|query|connection|database).*timed? ?out/i.test(error.message || '');
+}
 async function rpcRead(db: any, name: string, args: any, milliseconds: number, parent?: AbortSignal) {
-    return requestDeadline<any>(signal => {
-        const q = db.rpc(name, args);
-        return typeof q?.abortSignal === 'function' ? q.abortSignal(signal) : q;
-    }, milliseconds, parent);
+    try {
+        const reply = await requestDeadline<any>(signal => {
+            const q = db.rpc(name, args);
+            return typeof q?.abortSignal === 'function' ? q.abortSignal(signal) : q;
+        }, milliseconds, parent);
+        parent?.throwIfAborted();
+        return calendarReadTimeout(reply?.error) ? { ...reply, error: { ...reply.error, code: '57014' } } : reply;
+    } catch (error) {
+        parent?.throwIfAborted();
+        if (calendarReadTimeout(error)) return { error: { code: '57014' } };
+        throw error;
+    }
 }
 async function confirmRecovery(db: any, actor: string, pages: string[], allPages: boolean, parent?: AbortSignal) {
     await cooldown({ code: '57014' });
@@ -25,12 +42,7 @@ async function confirmRecovery(db: any, actor: string, pages: string[], allPages
     if ((allPages && current.size !== expected.size) || pages.some(page => !current.has(page))) throw Object.assign(new Error('Calendar Page access changed; refresh the report'), { status: 403 });
 }
 async function combinedRead(db: any, name: string, args: any, pages: string[], milliseconds: number) {
-    let reply: any;
-    try { reply = await rpcRead(db, name, args, milliseconds); }
-    catch (error) {
-        if (!(error instanceof DatabaseReadTimeout)) throw error;
-        reply = { error: { code: '57014' } };
-    }
+    const reply = await rpcRead(db, name, args, milliseconds);
     if (reply?.error?.code !== '57014') return reply;
     // SQL timeouts also open the connection guard. Complete its single
     // recovery probe before scheduling smaller reads. Recheck Page access
@@ -71,9 +83,7 @@ export async function loadVeoCalendarInputs(db: any, actor: string, pageIds: str
             try {
                 const left = deadline - Date.now(); if (left <= 0) throw Object.assign(new Error('Calendar report deadline reached. Retry shortly.'), { status: 503 });
                 const selected = day == null ? null : day >= job.from && day <= job.to ? day : job.from;
-                let reply: any;
-                try { reply = await rpcRead(db, 'veo_calendar_inputs', { p_actor: actor, p_from: job.from, p_to: job.to, p_day: selected, p_page: job.page }, Math.min(20000, left), cancel.signal); }
-                catch (e) { if (e instanceof DatabaseReadTimeout) reply = { error: { code: '57014' } }; else throw e; }
+                const reply = await rpcRead(db, 'veo_calendar_inputs', { p_actor: actor, p_from: job.from, p_to: job.to, p_day: selected, p_page: job.page }, Math.min(20000, left), cancel.signal);
                 if (reply?.error?.code === '57014' && (!job.retried || job.from < job.to)) {
                     await confirmRecovery(db, actor, pageIds, options.allPages === true, cancel.signal);
                 }

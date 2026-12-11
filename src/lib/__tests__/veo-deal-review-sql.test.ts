@@ -678,6 +678,18 @@ it('rejects wrong totals atomically and refuses linking another contact order',a
  await expect(approve(r)).rejects.toThrow('settle the price');expect((await db.query('SELECT * FROM veo_payments')).rows).toHaveLength(0);expect((await rpc('veo_deal_review_access',[owner,r.id])).status).toBe('pending');
  await expect(submit(await evidence('done',{contact_id:clientB,order_id:cd.order_id,closed_deal_id:cd.closed_deal_id}))).rejects.toThrow('existing Close Deal');
 });
+it('completes the selected order when one client has multiple Closed Deals for the same seller and day',async()=>{
+ const first=await approve(await submit(await evidence()));
+ const second=await approve(await submit(await evidence()));
+ expect(first.order_id).not.toBe(second.order_id);
+ const pending=await submit(await evidence('done',{order_id:first.order_id,closed_deal_id:first.closed_deal_id}));
+ const done=await approve(pending);
+ expect(done.status).toBe('approved');expect(done.order_id).toBe(first.order_id);
+ const orders=(await db.query<any>('SELECT id,done_at FROM veo_order_facts WHERE id=ANY($1::uuid[])',[ [first.order_id,second.order_id] ])).rows;
+ expect(orders.find(o=>o.id===first.order_id).done_at).toBeTruthy();expect(orders.find(o=>o.id===second.order_id).done_at).toBeNull();
+ expect(Number((await db.query<any>('SELECT sum(amount_minor) amount FROM veo_payments WHERE order_id=$1',[first.order_id])).rows[0].amount)).toBe(100000);
+ expect((await db.query('SELECT user_id,work_date FROM veo_salary_reconciliation WHERE user_id=$1 AND work_date=veo_today()',[member])).rows).toHaveLength(1);
+});
 it('queues both milestones only after approval and current Telegram mapping, with all evidence',async()=>{
  const cd=await approve(await submit(await evidence()));const dd=await approve(await submit(await evidence('done',{order_id:cd.order_id,closed_deal_id:cd.closed_deal_id,tip_minor:5000})));
  await rpc('veo_sync_telegram_groups',[owner,JSON.stringify([{chat_id:-123,name:'Sales',pages:[{id:page,matched:true}],topics:{},identities:[]}])]);

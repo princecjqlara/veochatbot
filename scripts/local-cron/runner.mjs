@@ -3,8 +3,10 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { ROOT,loadConfig,readJson,writeJson } from './config.mjs';
 import { matchesSecret } from './shared.mjs';
-import { createEngine,validateJobs,responseResult } from './core.mjs';
+import { createEngine,validateJobs } from './core.mjs';
 import { preflight } from './vercel.mjs';
+import { createAdmissionGate } from './verification.mjs';
+import { createCronTransport } from './transport.mjs';
 
 const c=await loadConfig(),manifest=validateJobs(await readJson(path.join(ROOT,'jobs.json')));
 const statusFile=path.join(ROOT,'status.json'),stateFile=path.join(ROOT,'state.json');
@@ -26,27 +28,21 @@ catch(error){if(error.code==='EADDRINUSE'){
     console.log('Local cron is already running; a second runner was not started.');process.exit(0);
 }throw error;}
 for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>{stopping=true;});
-async function boundedJson(response){
-    const reader=response.body?.getReader();if(!reader)return null;const chunks=[];let bytes=0;
-    try{for(;;){const {value,done}=await reader.read();if(done)break;bytes+=value.byteLength;if(bytes>1024**2)throw Error('Cron response exceeds bound');chunks.push(value);}}
-    catch(error){await reader.cancel().catch(()=>{});throw error;}
-    try{return JSON.parse(Buffer.concat(chunks).toString());}catch{throw Error('Cron endpoint did not return JSON');}
-}
-engine=createEngine({manifest,state,maxConcurrent:c.maxConcurrent||2,persist:value=>writeJson(stateFile,value),invoke:async(job,signal)=>{
-    const response=await fetch(new URL(job.path,c.targetOrigin),{method:'GET',headers:{authorization:'Bearer '+c.cronSecret,'user-agent':'VEO-Local-Cron/1.0'},
-        redirect:'error',signal:AbortSignal.any([signal,AbortSignal.timeout(job.timeoutSeconds*1000)]),cache:'no-store'});
-    const payload=await boundedJson(response);return responseResult(response.status,payload,response.headers.get('retry-after'));
-}});
-let gate={ready:false,reason:'not_checked'},nextCheck=0,lastHeartbeat=0;
+let gate={ready:false,reason:'not_checked'},lastConfigCheck=0,lastHeartbeat=0;
+const admission=createAdmissionGate({check:()=>preflight(c,{coordinator:true})});
+const transport=createCronTransport({origin:c.targetOrigin,secret:c.cronSecret,batchEnabled:()=>gate.coordinator===true});
+engine=createEngine({manifest,state,maxConcurrent:c.maxConcurrent||2,persist:value=>writeJson(stateFile,value),
+    invoke:(job,signal,claim)=>transport.invoke({...job,runId:claim.runId},signal)});
 try{
     while(!stopping){
         const now=Date.now();
-        if(now>=nextCheck){
+        if(now-lastConfigCheck>=5000){
             const current=await loadConfig();if(!current.enabled){stopping=true;break;}
             if(current.instance!==c.instance||current.targetOrigin!==c.targetOrigin||current.project.projectId!==c.project.projectId)throw Error('Restart cron after changing its target');
-            try{gate=await preflight(c);}catch{gate={ready:false,reason:'CLOUD_SCHEDULER_VERIFICATION_UNAVAILABLE'};}
-            nextCheck=now+(gate.ready?30000:60000);health.gate=gate;health.state=gate.ready?'running':'waiting';
+            lastConfigCheck=now;
         }
+        gate=await admission.current();health.gate=gate;health.state=gate.ready?'running':'waiting';
+        health.transport=transport.stats;
         if(gate.ready)await engine.tick();
         if(engine.stopped)throw Error('Cron state persistence failed; admissions stopped');
         if(now-lastHeartbeat>=10000){health.heartbeatAt=new Date().toISOString();health.activeJobs=[...engine.active.keys()];await writeJson(statusFile,health);lastHeartbeat=now;}

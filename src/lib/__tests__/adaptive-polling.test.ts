@@ -54,3 +54,35 @@ it('honors Retry-After beyond the ordinary cap and keeps it when a tab becomes v
     await vi.advanceTimersByTimeAsync(1000);expect(task).toHaveBeenCalledTimes(3);
     stop();
 });
+
+it('does not issue extra requests when tabs are rapidly hidden and shown', async () => {
+    vi.useFakeTimers();
+    const listeners = new Map<string, () => void>();
+    const visibility = { hidden: false, addEventListener: vi.fn((key, handler) => listeners.set(key, handler)), removeEventListener: vi.fn() };
+    const task = vi.fn().mockResolvedValue(undefined);
+    const stop = startAdaptivePolling(task, { intervalMs: 15000, immediate: true, visibility });
+    await vi.advanceTimersByTimeAsync(1000);
+    for (let i = 0; i < 10; i++) {
+        visibility.hidden = true; listeners.get('visibilitychange')!();
+        visibility.hidden = false; listeners.get('visibilitychange')!();
+    }
+    await vi.advanceTimersByTimeAsync(13999); expect(task).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1); expect(task).toHaveBeenCalledTimes(2);
+    stop(); expect(vi.getTimerCount()).toBe(0);
+});
+
+it('suspends offline polling, refreshes when due after reconnecting, and removes listeners', async () => {
+    vi.useFakeTimers();
+    const listeners = new Map<string, () => void>();
+    const connectivity = { online: false, addEventListener: vi.fn((key, handler) => listeners.set(key, handler)), removeEventListener: vi.fn() };
+    const task = vi.fn().mockResolvedValue(undefined);
+    const stop = startAdaptivePolling(task, { intervalMs: 1000, immediate: true, connectivity });
+    await vi.advanceTimersByTimeAsync(10000); expect(task).not.toHaveBeenCalled();
+    connectivity.online = true; listeners.get('online')!();
+    await vi.advanceTimersByTimeAsync(0); expect(task).toHaveBeenCalledOnce();
+    connectivity.online = false; listeners.get('offline')!();
+    await vi.advanceTimersByTimeAsync(10000); expect(task).toHaveBeenCalledOnce();
+    connectivity.online = true; listeners.get('online')!();
+    await vi.advanceTimersByTimeAsync(0); expect(task).toHaveBeenCalledTimes(2);
+    stop(); expect(connectivity.removeEventListener).toHaveBeenCalledTimes(2);expect(vi.getTimerCount()).toBe(0);
+});

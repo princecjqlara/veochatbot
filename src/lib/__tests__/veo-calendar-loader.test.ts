@@ -1,7 +1,42 @@
 import { expect, it, vi } from 'vitest';
 import { loadVeoCalendarInputs, loadVeoCalendarDetails } from '../veo-calendar-loader';
 import { createSupabaseAvailabilityGate } from '../supabase-availability';
+import { createClient } from '@supabase/supabase-js';
 function slice(p: string, from: string, day: string) { return { as_of: '2026-11-06T00:00:00Z', scope: {}, pages: [{ id: p }], leads: [{ id: p + from }], selected_clients: [{ id: p + day, inquiry_at: day + 'T00:00:00+08:00' }], orders: [{ order_key: p + ':same' }], created_orders: [], cash: [{ contact_id: p, page_id: p, currency: 'PHP', source: 'workspace', paid_day: '2026-11-01', amount_minor: 20 }], spend: [], messages: [{ day: from, inbound: 1, answered: 1 }], page_plans: [], team_plans: [{ team_id: 'team', work_date: '2026-11-01' }], employees: [{ id: 'worker' }], message_coverage: [{ page_id: p }], peer_lag_hours: [24], missing_inquiry_dates: 4 }; }
+it.each(['combined', 'page', 'details'])('recovers an SDK transport timeout with a lost error code: %s', async kind => {
+    vi.useFakeTimers();
+    try {
+        let reads = 0;
+        const upstream = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+            const name = new URL(String(input)).pathname.split('/').at(-1), args = JSON.parse(String(init?.body));
+            if (name === 'veo_scope') return Response.json({ launch_at: '2026-11-01', page_ids: ['p1', 'p2'] });
+            if (++reads === 1) throw Object.assign(new Error('Supabase request timed out'), { code: 'SUPABASE_REQUEST_TIMEOUT' });
+            return Response.json(kind === 'details'
+                ? { selected_day: '2026-11-06', selected_clients: [{ id: 'client', page_id: args.p_page }], peer_lag_hours: [] }
+                : slice(args.p_page, args.p_from, args.p_from));
+        });
+        const db = createClient('https://database.example', 'test-service-key', {
+            auth: { persistSession: false, autoRefreshToken: false },
+            global: { fetch: createSupabaseAvailabilityGate(upstream, 2, ['veo_scope', 'veo_calendar_inputs', 'veo_calendar_day_details']) }
+        });
+        const pending = kind === 'details' ? loadVeoCalendarDetails(db, 'owner', ['p1'], '2026-11-06')
+            : loadVeoCalendarInputs(db, 'owner', kind === 'combined' ? ['p1', 'p2'] : ['p1'], '2026-11-01', '2026-11-30', null, { allPages: kind === 'combined' });
+        const checked = expect(pending).resolves.toMatchObject(kind === 'details'
+            ? { selected_clients: [{ id: 'client', page_id: 'p1' }] }
+            : { pages: kind === 'combined' ? [{ id: 'p1' }, { id: 'p2' }] : [{ id: 'p1' }] });
+        await Promise.all([vi.advanceTimersByTimeAsync(3000), checked]);
+        expect(upstream).toHaveBeenCalledTimes(kind === 'combined' ? 4 : 3);
+        expect(String(upstream.mock.calls[1][0])).toContain('/veo_scope');
+        expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
+});
+it.each(['SUPABASE_CAPACITY_BUSY', 'SUPABASE_CIRCUIT_OPEN', 'SUPABASE_RATE_LIMITED', 'PGRST002', '42501'])('does not retry an unavailable or denied calendar as a timeout: %s', async code => {
+    const db = { rpc: vi.fn(async () => ({ error: { code, message: 'Unavailable' } })) };
+    await expect(loadVeoCalendarInputs(db, 'owner', ['p1'], '2026-11-01', '2026-11-30', null)).rejects.toMatchObject({ status: code === '42501' ? 403 : 503 });
+    expect(db.rpc).toHaveBeenCalledOnce();db.rpc.mockClear();
+    await expect(loadVeoCalendarDetails(db, 'owner', ['p1'], '2026-11-06')).rejects.toMatchObject({ status: code === '42501' ? 403 : 503 });
+    expect(db.rpc).toHaveBeenCalledOnce();
+});
 it.each([
     { allPages: false, permitted: ['p1', 'p2'], allowed: true },
     { allPages: false, permitted: ['p2'], allowed: false },

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getChatbotSalesStopReason } from '@/lib/chatbot-sales-stop';
 import { receiveWorkspaceEvents } from '@/lib/veo-events';
+import { wakeWorkspaceEvents } from '@/lib/veo-event-wake';
 import { veoEventReplay } from '@/lib/veo-event-context';
 import { syncMessengerStageHistory } from '@/lib/messenger-stage-sync';
 import { messengerTimestamp } from '@/lib/messenger-timestamp';
@@ -139,7 +140,9 @@ export async function GET(request: NextRequest) {
 
 // POST /api/facebook/webhook - Receive webhook events
 export async function POST(request: NextRequest) {
-    if (process.env.VEO_WORKSPACE_ENABLED === 'true' && !veoEventReplay.getStore()) return receiveWorkspaceEvents(request);
+    if (process.env.VEO_WORKSPACE_ENABLED === 'true' && !veoEventReplay.getStore()) {
+        return receiveWorkspaceEvents(request, () => wakeWorkspaceEvents(POST, request.nextUrl.origin));
+    }
     // Compatible deployments journal post-cutoff events before workspace mode is enabled.
     // The database rejects pre-launch events, closing the deployment-to-launch collection gap.
     if (process.env.VEO_WORKSPACE_ENABLED !== 'true' && process.env.VEO_JAUCIAN_SECRET) {

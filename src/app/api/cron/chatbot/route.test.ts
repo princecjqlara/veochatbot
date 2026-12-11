@@ -41,6 +41,7 @@ describe('scheduled live chatbot worker', () => {
         vi.stubEnv('VEO_WORKSPACE_ENABLED', 'true');vi.stubEnv('VEO_CHATBOT_ENABLED', 'true');
         const response = await GET(request('scheduled-bot-secret'));
         expect(response.status).toBe(200);expect((await response.json()).success).toBe(true);
+        expect(response.headers.get('Retry-After')).toBeNull();
         for (const worker of [mocks.recover, mocks.tag, mocks.review, mocks.followUp]) expect(worker).toHaveBeenCalledOnce();
     });
     it('keeps minute follow-ups while spacing missed-webhook inbox scans five minutes apart', async () => {
@@ -56,6 +57,8 @@ describe('scheduled live chatbot worker', () => {
         vi.stubEnv('VEO_WORKSPACE_ENABLED', 'true');
         const response = await GET(request('scheduled-bot-secret'));
         expect(response.status).toBe(200);
+        expect(response.headers.get('Retry-After')).toBe('300');
+        expect(response.headers.get('Cache-Control')).toBe('no-store');
         expect(await response.json()).toMatchObject({ success: true, skipped: true, reason: 'workspace_mode' });
         for (const worker of [mocks.recover, mocks.tag, mocks.review, mocks.followUp]) expect(worker).not.toHaveBeenCalled();
         expect((await GET(request('wrong-secret'))).status).toBe(401);
