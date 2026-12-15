@@ -124,9 +124,11 @@ describe('local cron execution',()=>{
     it('refuses arbitrary URLs, duplicate paths, or unbounded timeouts',()=>{
         for(const jobs of [[{...manifest.jobs[0],path:'https://evil.test/send'}],[manifest.jobs[0],manifest.jobs[0]],[{...manifest.jobs[0],timeoutSeconds:99999}]])expect(()=>validateJobs({...manifest,jobs})).toThrow();
     });
-    it('preserves all fourteen schedules and removes the Vercel scheduling requirement',async()=>{
+    it('keeps all fifteen schedules external, including optional archive cleanup',async()=>{
         const jobs=validateJobs(JSON.parse(await fs.readFile(path.join(repo,'scripts/local-cron/jobs.json'),'utf8'))),vercel=JSON.parse(await fs.readFile(path.join(repo,'vercel.json'),'utf8'));
-        expect(jobs.jobs).toHaveLength(14);expect(vercel.crons).toEqual([]);
+        expect(jobs.jobs).toHaveLength(15);expect(vercel.crons).toEqual([]);
+        expect(jobs.jobs.find(job=>job.path==='/api/cron/event-archives')).toMatchObject({schedule:'17 * * * *',optional:true});
+        expect(jobs.jobs.find(job=>job.path==='/api/cron/event-archive-cleanup')).toMatchObject({schedule:'47 * * * *',optional:true});
         for(const job of jobs.jobs){
             const file=path.join(repo,'src/app',job.path,'route.ts');
             try{expect((await fs.stat(file)).isFile()).toBe(true);}catch(error){if(error.code!=='ENOENT'||!job.optional)throw error;}

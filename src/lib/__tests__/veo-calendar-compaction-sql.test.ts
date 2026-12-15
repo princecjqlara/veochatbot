@@ -35,7 +35,11 @@ beforeAll(async()=>{
   "CREATE FUNCTION cron.unschedule(bigint) RETURNS boolean LANGUAGE sql AS 'DELETE FROM cron.job WHERE jobid=$1 RETURNING true';"
  ].join('\n'));
  const migrations=schemaMigrationPlan();
- for(const migration of migrations.filter(m=>!/^20261202000[67]_/.test(m.name)))
+ // Seed the legacy table immediately before compaction. Archive triggers
+ // depend on the compact table, so keep all later migrations in release order.
+ const prepare=migrations.findIndex(m=>m.name==='202612020006_veo_calendar_compact_prepare.sql');
+ expect(prepare).toBeGreaterThan(0);
+ for(const migration of migrations.slice(0,prepare))
   await db.exec(migration.sql.replace(/CREATE EXTENSION IF NOT EXISTS pg_cron WITH SCHEMA pg_catalog;/g,'-- scheduler stub'));
  await db.query("INSERT INTO users(id,email,name) VALUES($1,'owner@example.com','CJ Lara')",[owner]);
  await db.query("INSERT INTO pages(id,fb_page_id,name,access_token) VALUES($1,'111','VEO','test'),($2,'222','Foreign','test')",[page,foreign]);
@@ -46,7 +50,7 @@ beforeAll(async()=>{
  await db.query("SELECT veo_action($1,'create_account',$2::jsonb)",[owner,JSON.stringify({user_id:worker,parent_id:owner,role:'manager',name:'Worker',email:'worker@example.org',password_hash:'x'.repeat(40),page_ids:[page]})]);
  await db.query("INSERT INTO veo_calendar_messages SELECT $1::uuid,'m_'||rtrim(replace(translate(encode(sha512(convert_to('fixture-'||n,'UTF8')),'base64'),'+/','-_'),E'\\n',''),'='),'2000000000000001',CASE WHEN n%3=0 THEN 'out' ELSE 'in' END,'2026-11-30 10:00:00.123456+00'::timestamptz+n*interval '1 minute',CASE WHEN n%7=0 THEN 'outbound' ELSE 'facebook' END FROM generate_series(1,600)n",[page]);
  await db.exec("SET timezone='UTC';SET datestyle='ISO,YMD'");
- for(const migration of migrations.filter(m=>/^20261202000[67]_/.test(m.name)))await db.exec(migration.sql);
+ for(const migration of migrations.slice(prepare))await db.exec(migration.sql);
  await db.exec("CREATE OR REPLACE FUNCTION veo_storage_status() RETURNS jsonb LANGUAGE sql AS $$SELECT '{\"metrics_fresh\":true,\"resource_metrics_fresh\":true,\"resource_pressure\":false,\"optional_work_paused\":false,\"disk_available_bytes\":1500000000,\"resources\":{\"memory_available_bytes\":134217728,\"load_1m\":0.2,\"load_5m\":0.2,\"cpu_count\":2}}'::jsonb$$");
 },180000);
 afterAll(async()=>{await db?.close();});
