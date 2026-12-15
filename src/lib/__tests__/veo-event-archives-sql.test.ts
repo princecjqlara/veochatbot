@@ -68,7 +68,9 @@ beforeAll(async()=>{
   .match(/CREATE FUNCTION veo_collection_status\(p_actor uuid\)[\s\S]*?END \$\$;/)![0];
  await db.exec(old);
  await db.exec(fs.readFileSync('supabase/migrations/202611250001_veo_collection_health_read.sql','utf8'));
- await db.exec(fs.readFileSync('supabase/migrations/202612020002_veo_completed_event_archives.sql','utf8'));
+ // Match schemaMigrationPlan on Windows. Later migrations compare the
+ // stored function body with a multiline SQL literal using LF endings.
+ await db.exec(fs.readFileSync('supabase/migrations/202612020002_veo_completed_event_archives.sql','utf8').replace(/\r\n?/g,'\n'));
 },30000);
 afterAll(async()=>{await db?.close();});
 it('installs disabled and preserves every business row until enabled and backed up',async()=>{
