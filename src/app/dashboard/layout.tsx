@@ -63,7 +63,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 <Suspense fallback={<span className="text-sm text-slate-500">Workspace</span>}><VeoDashboardBreadcrumb role={session.user.role} /></Suspense>
                 <div className="flex shrink-0 items-center gap-3 text-xs text-slate-500"><span className="hidden sm:inline">Philippine time</span><span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 font-medium capitalize text-slate-600">{session.user.role?.replaceAll('_', ' ') || 'My account'}</span></div>
             </header>
-            <main key={session.user.id} id="main-content" tabIndex={-1} className="dashboard-content min-w-0 px-4 py-6 outline-none sm:px-6 lg:px-8 lg:py-8">{session.user.role && <VeoTelegramReminder username={session.user.telegramUsername} />}{children}</main>
+            <main key={session.user.id} id="main-content" tabIndex={-1} className="dashboard-content min-w-0 px-4 py-6 outline-none sm:px-6 lg:px-8 lg:py-8">
+                {['member', 'manager', 'team_leader'].includes(session.user.role || '') && <VeoTelegramReminder />}
+                {children}
+            </main>
         </div>
     </div>;
 }

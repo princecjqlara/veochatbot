@@ -6,14 +6,23 @@ vi.mock('next/link', () => ({ default: ({ href, children }: any) => createElemen
 import Reminder from './VeoTelegramReminder';
 let view: ReactTestRenderer;
 afterEach(async () => { if (view) await act(async () => view.unmount());vi.unstubAllGlobals(); });
-it('keeps a profile reminder for a saved username until the Telegram account is linked', async () => {
+it('asks unlinked staff to use a private code and clears the reminder immediately after linking', async () => {
+    const events = new EventTarget();
+    vi.stubGlobal('window', events);
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ linked: false }))));
-    await act(async () => { view = create(createElement(Reminder, { username: 'worker' })); });
-    expect(JSON.stringify(view.toJSON())).toContain('Link your Telegram account once');
-    expect(view.root.findByType('a').props.href).toBe('/dashboard/workspace?view=profile');
+    await act(async () => { view = create(createElement(Reminder)); });
+    expect(JSON.stringify(view.toJSON())).toContain('/link');
+    expect(view.root.findAllByType('a').map(a => a.props.href)).toEqual(['https://t.me/Jaucianbot','/dashboard/workspace?view=profile']);
+    await act(async () => { events.dispatchEvent(new Event('veo:telegram-linked')); });
+    expect(view.toJSON()).toBeNull();
 });
-it('clears the reminder when both the username and verified identity are present', async () => {
+it('does not ask linked workers to reconnect even without a username', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ linked: true }))));
-    await act(async () => { view = create(createElement(Reminder, { username: 'worker' })); });
+    await act(async () => { view = create(createElement(Reminder)); });
+    expect(view.toJSON()).toBeNull();
+});
+it('does not treat an unavailable status as an unlinked worker', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ linked:false }, {status:503})));
+    await act(async () => { view = create(createElement(Reminder)); });
     expect(view.toJSON()).toBeNull();
 });

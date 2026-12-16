@@ -71,6 +71,8 @@ const result = spawnSync(process.execPath, [fileURLToPath(new URL('../node_modul
     'src/app/api/workspace/jaucian/route.test.ts',
     'src/app/api/cron/jaucian-health/route.test.ts',
     'src/components/VeoJaucianIntegration.test.ts',
+    'src/components/VeoTelegramReminder.test.ts',
+    'src/components/VeoTelegramLink.test.ts',
     'src/lib/__tests__/veo-scheduler-work-sql.test.ts',
     'src/lib/__tests__/local-contact-events.test.ts',
     'src/components/VeoContactDemographics.test.ts',
