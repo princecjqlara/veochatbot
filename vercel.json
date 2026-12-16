@@ -1,7 +1,7 @@
 {
   "buildCommand": "npm run test:receipt-cleanup && npm run typecheck && npm run build && npm run check:release -- --built",
   "devCommand": "npm run dev",
-  "installCommand": "npm ci",
+  "installCommand": "npm ci --include=dev",
   "framework": "nextjs",
   "git": { "deploymentEnabled": true },
   "crons": [],
