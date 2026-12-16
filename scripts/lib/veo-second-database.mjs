@@ -4,6 +4,21 @@ import { assertProjectCredentials } from './database-migration-safety.mjs';
 import { RESTORED_PROJECT } from './veo-restored-baseline.mjs';
 import { SHARD_PROJECT } from '../../src/lib/veo-shard-history.mjs';
 
+// Read-only audits must include both stores during an incremental migration.
+export async function ownerHistoryLayout(db) {
+    const {rows:[layout]}=await db.query(`SELECT to_regclass('veo_messages.history_blocks') IS NOT NULL packed,
+        to_regclass('veo_messages.history_all') IS NOT NULL combined`);
+    assert(layout.packed===layout.combined);
+    return layout.packed ? {
+        records:'veo_messages.history_all',
+        bytes:"(pg_total_relation_size('veo_messages.history')+pg_total_relation_size('veo_messages.history_blocks'))"
+    } : {records:'veo_messages.history',bytes:"pg_total_relation_size('veo_messages.history')"};
+}
+export async function requireOriginalHistory(db){
+    assert((await ownerHistoryLayout(db)).records==='veo_messages.history',
+        'Legacy transfers require an unpacked history owner');
+}
+
 export function secondaryClient(env=process.env) {
     const get = key => env['VEO_SHARD_02_' + key];
     assert(get('PROJECT_REF') === SHARD_PROJECT && SHARD_PROJECT !== RESTORED_PROJECT);

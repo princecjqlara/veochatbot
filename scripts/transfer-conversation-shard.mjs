@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {maintenanceClient,beginMaintenance} from './lib/veo-paused-maintenance.mjs';
 import {verifyShardKeyBackup} from './lib/veo-local-recovery.mjs';
-import {secondaryClient} from './lib/veo-second-database.mjs';
+import {requireOriginalHistory,secondaryClient} from './lib/veo-second-database.mjs';
 import {historyCodec,SHARD_OWNER,readShardedEvent} from '../src/lib/veo-shard-history.mjs';
 
 const c=maintenanceClient(),s=secondaryClient(),codec=historyCodec();
@@ -86,6 +86,7 @@ async function verify(batch,records){
 try {
     assert(Number.isInteger(max)&&max>0&&max<=10000);
     await Promise.all([c.connect(),s.connect()]);
+    await requireOriginalHistory(s);
     report.phase='preflight';
     await beginMaintenance(c,[],report);
     await c.query("SET LOCAL timezone='UTC';SET LOCAL datestyle='ISO, MDY'");

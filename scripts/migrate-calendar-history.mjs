@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {beginMaintenance,maintenanceClient} from './lib/veo-paused-maintenance.mjs';
-import {secondaryClient} from './lib/veo-second-database.mjs';
+import {requireOriginalHistory,secondaryClient} from './lib/veo-second-database.mjs';
 import {backupHistory} from './lib/veo-handoff-backup.mjs';
 import {digest} from './lib/database-migration-safety.mjs';
 import {checkHost,historyHost,fitsOwner,placementTarget} from './lib/veo-history-capacity.mjs';
@@ -155,6 +155,7 @@ try{
     assert(Number.isInteger(size)&&size>=1&&size<=10000 && Number.isInteger(limit)&&limit>=1&&limit<=42);
     assert(process.argv.length<=4||(process.argv.length===5&&commit));
     await Promise.all([core.connect(),owner.connect()]);
+    await requireOriginalHistory(owner);
     for(let batch=1;batch<=(commit?limit:1);batch++){
         out.batch=batch;
         await capacity();

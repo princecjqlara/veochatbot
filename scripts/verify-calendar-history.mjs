@@ -2,7 +2,7 @@
 // encrypted local copy and owner ciphertext without logging customer data.
 import assert from 'node:assert/strict';
 import {maintenanceClient} from './lib/veo-paused-maintenance.mjs';
-import {secondaryClient} from './lib/veo-second-database.mjs';
+import {ownerHistoryLayout,secondaryClient} from './lib/veo-second-database.mjs';
 import {readHandoffBackup} from './lib/veo-handoff-backup.mjs';
 import {historyCodec,SHARD_OWNER,readShardedEvent,readHistoryBatch} from '../src/lib/veo-shard-history.mjs';
 
@@ -19,6 +19,7 @@ try{
     for(const c of [db,owner])await c.query(`BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
         SET LOCAL statement_timeout='25s';SET LOCAL lock_timeout='500ms';SET LOCAL work_mem='2MB';
         SET LOCAL jit=off;SET LOCAL max_parallel_workers_per_gather=0`);
+    const layout=await ownerHistoryLayout(owner);
     out.phase='directory';
     assert((await one(owner,'SELECT id FROM veo_messages.identity')).id===SHARD_OWNER);
     const batches=(await db.query(`SELECT b.*,v.owner_id actor FROM veo_routing.calendar_batches b
@@ -28,7 +29,7 @@ try{
     assert.equal((await one(db,`SELECT count(*)::int n FROM app_private.veo_calendar_messages_compact
        WHERE history_number IS NOT NULL`)).n,total);
     const expected=await one(db,'SELECT coalesce(sum(rows_verified),0)::int n FROM veo_routing.history');
-    assert.equal((await one(owner,'SELECT count(*)::int n FROM veo_messages.history')).n,total+expected.n);
+    assert.equal((await one(owner,`SELECT count(*)::int n FROM ${layout.records}`)).n,total+expected.n);
     const checks=new Set();
     for(const b of batches){
         assert.equal(b.owner_id,SHARD_OWNER);
@@ -75,7 +76,7 @@ try{
             }
         }
         out.phase='readback';
-        const data=await owner.query({text:"SELECT encode(lookup,'hex') id,encode(sealed,'base64') body FROM veo_messages.history WHERE batch=$1",values:[b.batch],query_timeout:120000});
+        const data=await owner.query({text:`SELECT encode(lookup,'hex') id,encode(sealed,'base64') body FROM ${layout.records} WHERE batch=$1`,values:[b.batch],query_timeout:120000});
         assert.equal(data.rowCount,b.rows_verified);
         const samples=[];
         for(const {id,body} of data.rows){

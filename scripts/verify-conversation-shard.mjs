@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {createClient} from '@supabase/supabase-js';
 import {maintenanceClient} from './lib/veo-paused-maintenance.mjs';
-import {secondaryClient} from './lib/veo-second-database.mjs';
+import {ownerHistoryLayout,secondaryClient} from './lib/veo-second-database.mjs';
 import {historyCodec,readShardedEvent,SHARD_OWNER} from '../src/lib/veo-shard-history.mjs';
 
 const core=maintenanceClient(), owner=secondaryClient(), codec=historyCodec();
@@ -25,15 +25,16 @@ try {
     const linked=(await core.query("SELECT to_regclass('veo_routing.calendar_batches') IS NOT NULL ok")).rows[0].ok;
     const history=linked?(await core.query('SELECT batch,rows_verified FROM veo_routing.calendar_batches WHERE owner_id=$1',[SHARD_OWNER])).rows:[];
     out.calendarEvents=history.reduce((n,b)=>n+b.rows_verified,0);
+    const layout=await ownerHistoryLayout(owner);
     out.phase='owner-count';
     const actual=(await owner.query(`SELECT count(*)::int stored,
-        pg_total_relation_size('veo_messages.history') history_bytes FROM veo_messages.history
+        ${layout.bytes} history_bytes FROM ${layout.records}
         WHERE EXISTS (SELECT FROM veo_messages.identity WHERE id=$1)`,[SHARD_OWNER])).rows[0];
     Object.assign(out,actual);
     assert.equal(account.events+out.calendarEvents,actual.stored);
     if(history.length){
         out.phase='batch-counts';
-        const counts=await owner.query('SELECT batch,count(*)::int n FROM veo_messages.history GROUP BY batch');
+        const counts=await owner.query(`SELECT batch,count(*)::int n FROM ${layout.records} GROUP BY batch`);
         const batches=new Map(counts.rows.map(r=>[r.batch,r.n]));
         assert(history.every(r=>r.rows_verified===batches.get(r.batch)));
     }
@@ -80,7 +81,7 @@ try {
     // batches would force random reads across the entire archive.
     for(const batch of new Set(source.map(r=>r.batch))){
         const result=await owner.query(`SELECT encode(lookup,'hex') id,encode(sealed,'hex') ciphertext,batch
-            FROM veo_messages.history WHERE batch=$1`,[batch]);
+            FROM ${layout.records} WHERE batch=$1`,[batch]);
         assert(result.rows.length>0 && result.rows.length<=10000);
         for(const r of result.rows){
             const row=expected.get(r.id);

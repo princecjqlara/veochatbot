@@ -1,7 +1,7 @@
 // Aggregate-only inventory of the pinned pair. No worker leases or writes.
 import assert from 'node:assert/strict';
 import {maintenanceClient,storageJob} from './lib/veo-paused-maintenance.mjs';
-import {secondaryClient} from './lib/veo-second-database.mjs';
+import {ownerHistoryLayout,secondaryClient} from './lib/veo-second-database.mjs';
 import {historyHost,checkHost,placementTarget} from './lib/veo-history-capacity.mjs';
 import {storageGate,matchingHistoryBatches} from './lib/veo-headroom.mjs';
 import {SHARD_OWNER} from '../src/lib/veo-shard-history.mjs';
@@ -58,7 +58,8 @@ try{
         pg_total_relation_size('public.veo_event_inbox') inbox_bytes,
         pg_total_relation_size('app_private.veo_calendar_messages_compact') calendar_bytes
         FROM public.veo_event_inbox`,[SHARD_OWNER]);
-    const actual=await one(owner,`SELECT pg_total_relation_size('veo_messages.history') history_bytes,
+    const layout=await ownerHistoryLayout(owner);
+    const actual=await one(owner,`SELECT ${layout.bytes} history_bytes,
         (SELECT count(*)::int FROM pg_index WHERE NOT indisvalid OR NOT indisready) owner_invalid_indexes,
         EXISTS(SELECT FROM veo_messages.identity WHERE id=$1) identity_verified`,[SHARD_OWNER]);
     assert(actual.identity_verified);
@@ -66,7 +67,7 @@ try{
         FROM veo_routing.history h JOIN veo_routing.lanes l ON l.id=h.lane_id
         WHERE l.owner_id=$1 GROUP BY h.batch
         UNION ALL SELECT batch,rows_verified FROM veo_routing.calendar_batches WHERE owner_id=$1`,[SHARD_OWNER])).rows;
-    const stored=(await owner.query('SELECT batch,count(*)::int n FROM veo_messages.history GROUP BY batch')).rows;
+    const stored=(await owner.query(`SELECT batch,count(*)::int n FROM ${layout.records} GROUP BY batch`)).rows;
     actual.stored=stored.reduce((sum,row)=>sum+row.n,0);
     report.historyBatches={expected:directory.length,stored:stored.length,matched:matchingHistoryBatches(directory,stored)};
     report.counts={...source,...actual,total:source.inbox+source.archive+source.pilot+source.linked};
