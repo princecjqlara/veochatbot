@@ -17,7 +17,12 @@ export default function VeoJaucianIntegration({ submit, busy, editable = true }:
             const body = await response.json();
             if (!response.ok) throw new Error(body.error || 'Jaucian connection unavailable');
             if (!signal?.aborted) setData(body);
-        } catch (e: any) { if (e.name !== 'AbortError') setError(e.message); }
+        } catch (e: any) {
+            if (!signal?.aborted && e.name !== 'AbortError') {
+                setData(null);
+                setError(e.message);
+            }
+        }
         finally { if (!signal?.aborted) setLoading(false); }
     }
     useEffect(() => { const controller = new AbortController(); refresh(controller.signal); return () => controller.abort(); }, []);
@@ -35,11 +40,15 @@ export default function VeoJaucianIntegration({ submit, busy, editable = true }:
         {error && <p role="alert" className="text-red-700">{error}</p>}
         {data && <>
             <p className="text-xs text-slate-500">Last successful directory check: {new Date(jaucian.checked_at).toLocaleString('en-PH', { timeZone: 'Asia/Manila' })} PHT</p>
-            <p className="font-semibold">VEO can read Jaucian’s database directory. {jaucian.veo_connection?.ok ? 'Jaucian can read VEO’s team directory and verified reports.' : 'The connection from Jaucian to VEO needs attention.'}</p>
+            <p className="font-semibold">VEO can read Jaucian’s database directory. {jaucian.veo_connection?.ok ? 'Jaucian can read VEO’s team directory.' : 'The connection from Jaucian to VEO needs attention.'}</p>
+            {jaucian.delivery_paused === true && <p role="status" className="rounded border border-amber-200 bg-amber-50 p-3 text-sm">Telegram delivery and automatic membership checks are paused. You can still review saved team links.</p>}
             {jaucian.veo_connection?.error && <p role="alert" className="text-red-700">{jaucian.veo_connection.error}</p>}
             <p className="text-sm">{groups.length} approved VEO groups · {unmappedTeams.length} teams without an active destination · {workers.filter((w: any) => !w.telegram_user_id).length} workers without a Telegram identity</p>
             {workspace.account_coverage?.disabled_login_accounts > 0 && <p className="rounded border bg-amber-50 p-3 text-sm">{workspace.account_coverage.disabled_login_accounts} retained accounts have disabled logins and are excluded from the bot directory. Review staff access before linking their Telegram accounts.</p>}
-            {workspace.telegram_sync && <p className="text-sm">Automatic Telegram sync: {!workspace.telegram_sync.configured ? 'Setup required; scheduling is unavailable.' : workspace.telegram_sync.last_sync_at ? `Last completed ${new Date(workspace.telegram_sync.last_sync_at).toLocaleString('en-PH', { timeZone: 'Asia/Manila' })} PHT.` : 'Scheduled; waiting for the first completed scan.'} {workspace.telegram_sync.last_error || workspace.telegram_sync.auto_last_error || ''}</p>}
+            {workspace.telegram_sync && <p className="text-sm">{!workspace.telegram_sync.configured ? 'Setup required; scheduling is unavailable.' : workspace.telegram_sync.last_sync_at
+                ? `Last successful Telegram sync on ${new Date(workspace.telegram_sync.last_sync_at).toLocaleString('en-PH', { timeZone: 'Asia/Manila' })} PHT.`
+                : 'No successful Telegram sync recorded.'} {jaucian.delivery_paused !== true &&
+                    (workspace.telegram_sync.last_error || workspace.telegram_sync.auto_last_error || '')}</p>}
             <p className="text-sm text-slate-600">The existing Jaucian bot handles delivery. Verified payments, personal quotas and commission calculations come from VEO. Telegram receipts cannot create another sale. Identity suggestions include observed history and may omit members; saving checks current human membership.</p>
             {editable && <div className="grid gap-5 lg:grid-cols-2">
                 <form className="space-y-3 border rounded p-4" onSubmit={async e => {

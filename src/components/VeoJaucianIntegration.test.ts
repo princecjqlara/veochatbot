@@ -29,6 +29,21 @@ it('shows missing setup and uses the mapped group’s observed identities withou
         expect(flatten(view.toJSON())).toContain('No workspace deliveries recorded yet');
     } finally { await act(async () => view.unmount()); }
 });
+it('shows a delivery pause separately and clears stale success after a failed recheck', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({
+        ...data, jaucian: { ...data.jaucian, delivery_paused: true }
+    })).mockResolvedValueOnce(Response.json({ error: 'Offline' }, { status: 503 })));
+    let view: any;
+    await act(async () => { view = create(createElement(Integration, { submit: vi.fn(), busy: false })); });
+    try {
+        expect(flatten(view.toJSON())).toContain('Telegram delivery and automatic membership checks are paused');
+        expect(flatten(view.toJSON())).toContain('Jaucian can read VEO');
+        await act(async () => { await view.root.findAllByType('button')[0].props.onClick(); });
+        expect(flatten(view.toJSON())).toContain('Offline');
+        expect(flatten(view.toJSON())).not.toContain('Jaucian can read VEO');
+        expect(view.root.findAllByType('form')).toHaveLength(0);
+    } finally { await act(async () => view.unmount()); }
+});
 it('shows an upstream failure explicitly and offers refresh without showing usable mapping forms', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: 'Jaucian unavailable' }), { status: 503 })));
     let view: any;
