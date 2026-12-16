@@ -340,28 +340,15 @@ it('stops on cancellation instead of sending cloud recovery requests after the c
  })).rejects.toThrow();expect(cloudReads).toBe(0);
 }));
 
-it('keeps SQL rows until the Head returns an authentic device copy and then restores the exact record', async()=>isolated(async()=>{
- const {sealArchive, restoreBrowserCopy} = await import('../browser-archive-encryption');
- const oldSecret = process.env.NEXTAUTH_SECRET;
- process.env.NEXTAUTH_SECRET = 'isolated-browser-archive-test';
- try {
-  await db.exec("UPDATE app_private.veo_event_archive_control SET enabled=true,backup_verified_at=now(),backup_reference='fixture'");
-  const line=await event(), fixture=storageAdapter();
-  let saved: Buffer | undefined;
-  const options={enabled:true, manual:true, tenantId:tenant, maxBatches:1};
-  expect((await runEventArchive(fixture.adapter,{...options,beforeCommit:(m:any,bytes:Buffer)=>{
-   saved=sealArchive(bytes,owner,tenant,m.id);return false;
-  }})).archived_rows).toBe(0);
-  expect(await read('SELECT * FROM veo_event_inbox')).toHaveLength(1);
-  expect((await runEventArchive(fixture.adapter,{...options,beforeCommit:(m:any,bytes:Buffer)=>{
-   const corrupt=Buffer.from(saved!);corrupt[corrupt.length-1]^=1;
-   expect(()=>restoreBrowserCopy(corrupt,owner,tenant,m.id)).toThrow();
-   expect(()=>restoreBrowserCopy(saved!,other,tenant,m.id)).toThrow();
-   expect(()=>restoreBrowserCopy(saved!,owner,page,m.id)).toThrow();
-   return restoreBrowserCopy(saved!,owner,tenant,m.id).equals(bytes);
-  }})).archived_rows).toBe(1);
-  expect(await readEventArchiveRecord(fixture.adapter,owner,page,'123:messaging:m_YWJj')).toBe(line);
- } finally {if(oldSecret===undefined)delete process.env.NEXTAUTH_SECRET;else process.env.NEXTAUTH_SECRET=oldSecret;}
+it('keeps source rows after a supervised stop and resumes from the verified server copies', async()=>isolated(async()=>{
+ await db.exec("UPDATE app_private.veo_event_archive_control SET enabled=true,backup_verified_at=now(),backup_reference='fixture'");
+ const line=await event(), fixture=storageAdapter();
+ const options={enabled:true, manual:true, tenantId:tenant, maxBatches:1};
+ expect((await runEventArchive(fixture.adapter,{...options,beforeCommit:()=>false})).archived_rows).toBe(0);
+ expect(await read('SELECT * FROM veo_event_inbox')).toHaveLength(1);
+ expect(fixture.objects.size).toBe(2);
+ expect((await runEventArchive(fixture.adapter,options)).archived_rows).toBe(1);
+ expect(await readEventArchiveRecord(fixture.adapter,owner,page,'123:messaging:m_YWJj')).toBe(line);
 }));
 
 it('recovers a missing or damaged primary but refuses two bad copies',async()=>isolated(async()=>{

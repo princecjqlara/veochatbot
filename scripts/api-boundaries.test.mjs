@@ -12,6 +12,12 @@ const retired=new Set(['/api/cron/campaign-loop','/api/cron/campaign-scheduled',
 const cron=JSON.parse(fs.readFileSync('scripts/local-cron/jobs.json','utf8')).jobs;
 afterAll(()=>{vi.unstubAllEnvs();vi.unstubAllGlobals();});
 
+it('keeps device transfers out of the workspace while retaining server history reads',()=>{
+    expect(modules['../src/app/api/workspace/browser-archive/route.ts']).toBeUndefined();
+    expect(modules['../src/app/api/workspace/calendar-archive/route.ts']).toBeUndefined();
+    expect(modules['../src/app/api/workspace/event-archives/route.ts']).toBeTypeOf('function');
+});
+
 it('loads every API module and checks middleware policy for every declared method offline',async()=>{
     const expected=fs.readdirSync('src/app/api',{recursive:true}).map(p=>p.split(path.sep).join('/'))
         .filter(p=>p.endsWith('/route.ts')).map(p=>'../src/app/api/'+p);

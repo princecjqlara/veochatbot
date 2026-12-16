@@ -77,7 +77,13 @@ disk capacity and WAL size, and saves only one private health checkpoint. Missin
 or failed metrics remain unknown/stale; database size never substitutes for disk
 space. The checkpoint does not accumulate a new history row each time. The
 combined RPC returns the scheduler snapshot in the same request. The owner
-dashboard polls every three minutes and supports a manual refresh.
+dashboard polls every three minutes and supports a manual refresh. When the
+Database 2 checkpoint is stale, the owner report can request a fresh read-only
+measurement. The separate reading never changes import permissions or the
+scheduler checkpoint. A server with the standby connection configured and
+standby reads disabled can show Database 3 separately. Otherwise it appears
+as monitored separately. Keep standby credentials on the operator machine.
+The dashboard distinguishes current usage from a busy-day projection.
 
 ## On-demand capacity review
 
@@ -204,7 +210,8 @@ of each UTC hour. The new deployment accepts VEO_AUTOMATIC_EVENT_ARCHIVE=true
 as an event-only server opt-in. Leave the two legacy server switches unset for
 this mode. Setting either VEO_HISTORY_TRANSFERS_ENABLED or VEO_EVENT_ARCHIVE_ENABLED
 to false stops the scheduled transfer. Older configurations with both set to
-true still work. The event-only flag does not enable browser or calendar transfers.
+true still work. The Head dashboard no longer saves event or calendar history
+on the device. The server still verifies both event copies before committing.
 Keep a single scheduler. The normal Windows runner must be active and online.
 A paused deployment or disabled scheduler has no automatic transfers.
 
@@ -230,4 +237,5 @@ the actual database and stop if it cannot sustain incoming activity.
 
 New workspace exports use the live inbox and verified reporting history.
 Already cleared text cannot be recovered. Raw owner archive reads stay
-owner-scoped. Keep calendar transfers disabled pending separate verification.
+owner-scoped. Removing the browser feature leaves old device files and existing
+database records untouched.

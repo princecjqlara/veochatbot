@@ -30,6 +30,28 @@ it.each([true,false])('shows a compact capacity warning even on healthy Core whe
     expect(text).toContain('Historical imports are paused');
     expect(text).toContain(fresh?'288.0 MB':'Database 2 measurements are unavailable');
 });
+it('separates current usage from stress estimates and excludes standby capacity', async () => {
+    const core = {full_days:2, stress_daily_bytes:28687258, delta_24h_bytes:2473984, week_at_risk:true, pause_growth:true};
+    const growth = {core, owner_fresh:true, pause_imports:true, owner:{...core, full_days:5, database_bytes:237721267, delta_24h_bytes:-50135040}};
+    vi.stubGlobal('fetch',vi.fn(async()=>Response.json({status:'healthy',maintenance_healthy:true,metrics_fresh:true,
+        resource_metrics_fresh:true,database_bytes:336787123,database_budget_bytes:500000000,growth,standby_sample:{database_bytes:11450035}})));
+    await act(async()=>{view=create(createElement(Health,{compact:true}));});
+    const text=JSON.stringify(view.toJSON());
+    for (const label of ['Storage within limits','Busy-day forecast','336.8 MB','237.7 MB','11.5 MB','Excluded from active capacity',
+        '28.7 MB','2.5 MB','-50.1 MB','Historical imports are paused']) expect(text).toContain(label);
+    expect(text).not.toContain('Database needs attention');
+});
+it('never presents a stale history estimate as current when a separate live reading succeeds',async()=>{
+    vi.stubGlobal('fetch',vi.fn(async()=>Response.json({status:'healthy',maintenance_healthy:true,metrics_fresh:true,
+        resource_metrics_fresh:true,history_sample:{database_bytes:238000000,disk_available_bytes:1000000000},
+        growth:{owner_fresh:false,pause_imports:true,owner:{database_bytes:301000000,stress_daily_bytes:99000000}}})));
+    await act(async()=>{view=create(createElement(Health,{compact:true}));});
+    const text=JSON.stringify(view.toJSON());
+    expect(text).toContain('238.0 MB');
+    expect(text).toContain('scheduled check is stale');
+    expect(text).toContain('Monitored separately');
+    expect(text).not.toMatch(/301\.0 MB|99\.0 MB|Storage within limits/);
+});
 it('shows memory pressure even when disk and cleanup are healthy', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ status: 'healthy', metrics_fresh: true, maintenance_healthy: true,
         resource_metrics_fresh: true, resource_pressure: true, resource_pressure_reasons: ['low_memory'], optional_work_paused: true })));

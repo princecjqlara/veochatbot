@@ -29,11 +29,6 @@ type TemplateStatus = {
 };
 
 const SYSTEM_TEMPLATE_NAMES = new Set(UTILITY_TEMPLATES.map((template) => template.name));
-// Samples saved by the historical build still sit under the legacy key; new
-// writes use the VEO key and reads fall back to the old one.
-const MEDIA_SAMPLE_STORAGE_KEY = 'veo:template-media-sample-url';
-// eslint-disable-next-line no-restricted-syntax -- historical localStorage data was written under this key
-const LEGACY_MEDIA_SAMPLE_STORAGE_KEY = 'tokko:template-media-sample-url';
 
 function isSystemTemplateName(templateName: string) {
     return SYSTEM_TEMPLATE_NAMES.has(getBaseTemplateName(templateName));
@@ -79,18 +74,6 @@ export default function TemplatesPage() {
             }
         })();
     }, []);
-
-    useEffect(() => {
-        const stored = window.localStorage.getItem(MEDIA_SAMPLE_STORAGE_KEY) ?? window.localStorage.getItem(LEGACY_MEDIA_SAMPLE_STORAGE_KEY);
-        if (stored) {
-            setMediaSampleUrl(stored);
-        }
-    }, []);
-
-    const updateMediaSampleUrl = (value: string) => {
-        setMediaSampleUrl(value);
-        window.localStorage.setItem(MEDIA_SAMPLE_STORAGE_KEY, value);
-    };
 
     // Fetch templates when page changes
     const fetchTemplates = useCallback(async () => {
@@ -340,13 +323,13 @@ export default function TemplatesPage() {
                         <input
                             type="url"
                             value={mediaSampleUrl}
-                            onChange={(e) => updateMediaSampleUrl(e.target.value)}
+                            onChange={(e) => setMediaSampleUrl(e.target.value)}
                             placeholder={DEFAULT_MEDIA_TEMPLATE_SAMPLE_URL}
                             className="input-wireframe"
                         />
                     </div>
                     <div className="border border-gray-300 bg-gray-50 px-3 py-2 text-xs font-mono text-gray-600 md:w-72">
-                        Stored in this browser only. Image names end in {` ${getMediaTemplateName('template').replace('template', '')}`}.
+                        The sample URL resets when you leave this page. Image names end in {` ${getMediaTemplateName('template').replace('template', '')}`}.
                     </div>
                 </div>
             </div>

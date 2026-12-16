@@ -52,6 +52,7 @@ const result = spawnSync(process.execPath, [fileURLToPath(new URL('../node_modul
     'src/lib/__tests__/veo-editor-routing-sql.test.ts',
     'src/lib/__tests__/veo-editor-selection-sql.test.ts',
     'src/app/api/workspace/storage-health/route.test.ts',
+    'src/components/VeoStorageHealth.test.ts',
     'src/lib/__tests__/supabase-fetch.test.ts',
     'src/lib/__tests__/retry-after.test.ts',
     'src/lib/__tests__/adaptive-polling.test.ts',
