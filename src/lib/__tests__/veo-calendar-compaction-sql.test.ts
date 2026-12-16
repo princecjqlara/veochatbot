@@ -59,6 +59,19 @@ beforeAll(async()=>{
 },180000);
 afterAll(async()=>{await db?.close();});
 
+it('blocks device transfers while retaining the calendar replay guard',async()=>isolated(async()=>{
+ const permissions=await rows(`SELECT role_name FROM unnest(ARRAY['anon','authenticated','service_role']) role_name
+   WHERE has_function_privilege(role_name,'public.veo_head_calendar_batch(uuid,uuid,uuid,jsonb)','EXECUTE')`);
+ expect(permissions).toEqual([]);
+ await db.query(`INSERT INTO app_private.veo_calendar_archived_keys(page_id,message_id,archive_id)
+   VALUES($1,app_private.veo_calendar_pack_mid('m_YWJj'),$2)`,[page,id(9)]);
+ const insert=`INSERT INTO app_private.veo_calendar_messages_compact(page_id,message_id,client_psid,outbound,occurred_at,manual_source)
+   VALUES($1,app_private.veo_calendar_pack_mid($2),app_private.veo_calendar_pack_psid('123'),false,now(),false)
+   RETURNING page_id`;
+ expect(await rows(insert,[page,'m_YWJj'])).toEqual([]);
+ expect(await rows(insert,[page,'m_YWJk'])).toEqual([{page_id:page}]);
+}));
+
 it('prepares without copying history and reversibly encodes exact text including unusual formats',async()=>{
  expect((await rows('SELECT enabled,phase FROM app_private.veo_calendar_compact_control'))[0]).toEqual({enabled:false,phase:'copy'});
  expect((await rows('SELECT count(*)::int n FROM app_private.veo_calendar_messages_compact'))[0].n).toBe(0);

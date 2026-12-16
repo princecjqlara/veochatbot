@@ -14,12 +14,45 @@ it('does not poll owner-only database health from non-owner sessions', async () 
     expect(view.toJSON()).toBeNull();
     expect(fetcher).not.toHaveBeenCalled();
 });
-it('keeps a healthy compact check quiet while making critical or stale storage visible', async () => {
+it('keeps a healthy compact check quiet and labels expired disk readings as stale', async () => {
     let healthy = true;vi.stubGlobal('fetch', vi.fn(async () => Response.json({ status: healthy ? 'healthy' : 'critical', maintenance_healthy: true, metrics_fresh: healthy, resource_metrics_fresh: true, resource_pressure: false, optional_work_paused: !healthy, database_bytes: 89000000, database_budget_bytes: 500000000, disk_size_bytes: 2000000000, disk_available_bytes: healthy ? 1500000000 : 200000000 })));
     await act(async () => { view = create(createElement(Health, { compact: true })); });expect(view.toJSON()).toBeNull();
     healthy = false;await act(async () => view.update(createElement(Health, { compact: false })));
     await act(async () => view.root.findByType('button').props.onClick());
-    const text = JSON.stringify(view.toJSON());expect(text).toContain('needs attention');expect(text).toContain('paused');expect(text).toContain('stale');
+    const text = JSON.stringify(view.toJSON());expect(text).toContain('Storage checks need updating');expect(text).toContain('paused');expect(text).toContain('stale');
+    expect(text).not.toContain('200.0 MB');
+});
+it('flags fresh critical disk readings even when the database itself is small',async()=>{
+    vi.stubGlobal('fetch',vi.fn(async()=>Response.json({status:'critical',metrics_fresh:true,
+        database_bytes:89000000,disk_available_bytes:200000000,optional_work_paused:true})));
+    await act(async()=>{view=create(createElement(Health,{compact:true}));});
+    const text=JSON.stringify(view.toJSON());
+    expect(text).toContain('Database needs attention');
+    expect(text).toContain('200.0 MB');
+});
+it('reports an overdue check separately from storage pressure and hides stale workload values', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+        status:'healthy', database_bytes:336787123, maintenance_healthy:true, metrics_fresh:true,
+        resource_metrics_fresh:false, resource_pressure:true, resource_pressure_reasons:['low_memory'],
+        resources:{memory_total_bytes:426192896,memory_available_bytes:19000000,load_1m:3,load_5m:2,cpu_count:2},
+        optional_work_paused:true, growth:{owner_fresh:false,pause_imports:true},
+        history_sample:{database_bytes:237721267,disk_available_bytes:1245171712}
+    })));
+    await act(async()=>{view=create(createElement(Health));});
+    const text=JSON.stringify(view.toJSON());
+    for (const label of ['Storage checks need updating','336.8 MB','237.7 MB','Historical imports are paused']) expect(text).toContain(label);
+    expect(text).not.toMatch(/Database needs attention|low available memory|Available memory|One-minute load/);
+});
+it.each([
+    {database_bytes:350000000},
+    {database_bytes:200000000,history_sample:{database_bytes:230000000,disk_pressure:true}}
+])('keeps confirmed capacity warnings visible during missed checks', async sample => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({status:'unknown',metrics_fresh:false,
+        growth:{owner_fresh:false,pause_imports:true},...sample})));
+    await act(async()=>{view=create(createElement(Health,{compact:true}));});
+    const text=JSON.stringify(view.toJSON());
+    expect(text).toContain('Database needs attention');
+    if (sample.history_sample) expect(text).toContain('Database 2 is low on disk space');
 });
 it.each([true,false])('shows a compact capacity warning even on healthy Core when owner freshness is %s',async fresh=>{
     const core={remaining_bytes:65000000,full_days:2,stress_daily_bytes:28687258,week_at_risk:true};

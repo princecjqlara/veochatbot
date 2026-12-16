@@ -83,7 +83,10 @@ measurement. The separate reading never changes import permissions or the
 scheduler checkpoint. A server with the standby connection configured and
 standby reads disabled can show Database 3 separately. Otherwise it appears
 as monitored separately. Keep standby credentials on the operator machine.
-The dashboard distinguishes current usage from a busy-day projection.
+The dashboard distinguishes current usage from a busy-day projection. An overdue
+check can pause optional work by itself. The dashboard flags stale measurements
+separately and hides expired workload values. Current allocation and low disk
+space on a verified Database 2 reading still trigger a warning during a pause.
 
 ## On-demand capacity review
 

@@ -20,9 +20,9 @@ it('fills display gaps only after owner authorization and never overrides the im
     expect(m.standby).not.toHaveBeenCalled();
     const growth={owner_fresh:false,pause_imports:true,owner:null};
     m.rpc.mockResolvedValueOnce({data:{growth}});
-    m.owner.mockResolvedValueOnce({database_bytes:237721267});
+    m.owner.mockResolvedValueOnce({database_bytes:237721267,disk_available_bytes:600000000,disk_size_bytes:2000000000});
     m.standby.mockResolvedValueOnce({database_bytes:11450035});
-    expect(await (await GET(request())).json()).toMatchObject({growth,history_sample:{database_bytes:237721267},standby_sample:{database_bytes:11450035}});
+    expect(await (await GET(request())).json()).toMatchObject({growth,history_sample:{database_bytes:237721267,disk_pressure:true},standby_sample:{database_bytes:11450035}});
     m.rpc.mockResolvedValueOnce({data:{growth:{owner_fresh:true}}});
     m.standby.mockRejectedValueOnce(Error('offline'));
     expect(await (await GET(request())).json()).toMatchObject({history_sample:null,standby_sample:null});

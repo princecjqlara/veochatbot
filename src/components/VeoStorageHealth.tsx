@@ -31,17 +31,21 @@ export default function VeoStorageHealth({ compact = false }: { compact?: boolea
     const owner = growth?.owner_fresh ? growth.owner : null;
     const history = owner ?? data?.history_sample;
     const standby = data?.standby_sample;
-    const currentWarning = data && (data.status === 'critical' || data.status === 'warning' ||
-        data.resource_pressure || data.optional_work_paused || history?.disk_pressure ||
-        (growth && data.database_bytes >= 350_000_000) || history?.database_bytes >= 350_000_000 ||
-        standby?.database_bytes >= 350_000_000);
+    // Core allocation is read on every request. Disk and workload flags can
+    // outlive their samples, and a missed check alone pauses optional work.
+    const resourcePressure = data?.resource_metrics_fresh && data.resource_pressure;
+    const currentWarning = data && (
+        (data.metrics_fresh && ['critical', 'warning'].includes(data.status)) ||
+        (data.backend !== 'local' && data.database_bytes >= 350_000_000) ||
+        resourcePressure || history?.disk_pressure || history?.database_bytes >= 350_000_000);
     const stale = error || !data || data.status === 'unknown' || !data.maintenance_healthy ||
         !data.metrics_fresh || !data.resource_metrics_fresh || (growth && !owner);
     const forecast = growth && (growth.pause_imports || growth.core?.week_at_risk || owner?.week_at_risk);
-    const healthy = !currentWarning && !stale && !forecast;
+    const healthy = !currentWarning && !stale && !forecast && !data?.optional_work_paused;
     if (!scope || compact && (!data && !error || healthy)) return null;
     const title = !data && !error ? 'Checking storage…' : error ? 'Storage check unavailable'
         : currentWarning ? 'Database needs attention' : stale ? 'Storage checks need updating'
+        : data.optional_work_paused ? 'Optional work is paused'
         : forecast ? 'Storage within limits · Review growth' : 'Database is healthy';
     return <section aria-label="Database storage health" className={`rounded-xl border p-4 text-sm ${currentWarning || stale ? 'border-amber-300 bg-amber-50' : 'border-slate-200 bg-white'}`}>
         <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">{title}</h2><button type="button" className="underline" onClick={() => polling.current?.refresh()}>Recheck</button></div>
@@ -73,7 +77,7 @@ export default function VeoStorageHealth({ compact = false }: { compact?: boolea
             {data.database_bytes > data.database_budget_bytes && <p>Above the app budget by {mb(data.database_bytes - data.database_budget_bytes)}. Check the Supabase Usage dashboard for the billing quota.</p>}
             {growth && <>
                 {!owner && <p role="alert">{history ? 'Showing a live Database 2 reading. The scheduled check is stale.' : 'Database 2 measurements are unavailable or stale. Check the history connection.'}</p>}
-                {owner?.disk_pressure && <p role="alert">Database 2 is low on disk space.</p>}
+                {history?.disk_pressure && <p role="alert">Database 2 is low on disk space.</p>}
                 <div className="border-t border-slate-200 pt-2">
                     <h3 className="font-semibold">Busy-day forecast</h3>
                     {[growth.core,owner].map((g,i)=>g && <p key={i}>{i===0?'Core':'Database 2'} has {g.full_days} full days before 400 MB at {mb(g.stress_daily_bytes)} per day.
@@ -86,9 +90,9 @@ export default function VeoStorageHealth({ compact = false }: { compact?: boolea
             {!data.metrics_fresh && <p>Disk measurements are unavailable or stale. Recheck before starting a bulk import.</p>}
             {!data.maintenance_healthy && <p>Automatic cleanup has not completed recently. Check the database job before starting a bulk import.</p>}
             {!data.resource_metrics_fresh && <p>Memory and workload measurements are unavailable or stale. Historical imports require fresh measurements and sufficient capacity.</p>}
-            {data.resource_pressure && <p>Historical imports are paused while the database recovers from {data.resource_pressure_reasons?.includes('low_memory') ? 'low available memory' : data.resource_pressure_reasons?.includes('high_swap') ? 'high swap use' : data.resource_pressure_reasons?.includes('load_spike') ? 'a recent workload spike' : data.resource_pressure_reasons?.includes('sustained_load') ? 'sustained heavy load' : 'recent resource pressure'}. They resume automatically after recovery.</p>}
-            {!compact && data.resources?.memory_total_bytes && <p>Available memory: {mb(data.resources.memory_available_bytes)} of {mb(data.resources.memory_total_bytes)}. Five-minute load: {Number(data.resources.load_5m).toFixed(2)} across {data.resources.cpu_count} CPUs.</p>}
-            {!compact && Number.isFinite(data.resources?.load_1m) && <p>One-minute load: {data.resources.load_1m.toFixed(2)}. Optional scans pause when this exceeds the CPU count, then resume after a recovery cooldown.</p>}
+            {resourcePressure && <p>Historical imports are paused while the database recovers from {data.resource_pressure_reasons?.includes('low_memory') ? 'low available memory' : data.resource_pressure_reasons?.includes('high_swap') ? 'high swap use' : data.resource_pressure_reasons?.includes('load_spike') ? 'a recent workload spike' : data.resource_pressure_reasons?.includes('sustained_load') ? 'sustained heavy load' : 'recent resource pressure'}. They resume automatically after recovery.</p>}
+            {!compact && data.resource_metrics_fresh && data.resources?.memory_total_bytes && <p>Available memory: {mb(data.resources.memory_available_bytes)} of {mb(data.resources.memory_total_bytes)}. Five-minute load: {Number(data.resources.load_5m).toFixed(2)} across {data.resources.cpu_count} CPUs.</p>}
+            {!compact && data.resource_metrics_fresh && Number.isFinite(data.resources?.load_1m) && <p>One-minute load: {data.resources.load_1m.toFixed(2)}. Optional scans pause when this exceeds the CPU count, then resume after a recovery cooldown.</p>}
             {data.optional_work_paused && <p>Optional bulk syncs and enrichment are paused. Existing contacts, tags, knowledge and financial records are retained.</p>}
             {data.receipt_uploads_available === true && <p className="font-medium">CD and DD receipt uploads are available. A bulk data budget warning does not mean the disk is full.</p>}
             {data.receipt_uploads_available === false && <p className="font-medium">Receipt uploads are paused until sufficient free disk space can be confirmed.</p>}

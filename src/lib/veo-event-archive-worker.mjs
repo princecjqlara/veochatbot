@@ -78,7 +78,7 @@ export async function runEventArchive(db, options = {}) {
         }
         for (let attempts = 0; attempts < 8 && result.batches < maxBatches && Date.now() < deadline; attempts++) {
             const next = await rpc(db, 'veo_event_archive_next', { p_token: token });
-            if (next.kind === 'idle') { options.onIdle?.(); break; }
+            if (next.kind === 'idle') break;
             if (next.kind === 'scan') { result.scans++; continue; }
             let manifest, bytes;
             if (next.kind === 'rows') {

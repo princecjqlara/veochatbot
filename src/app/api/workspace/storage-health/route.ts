@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionFromRequest } from '@/lib/get-session';
 import { getSupabaseAdmin } from '@/lib/supabase';
-import { receiptStorageAvailability } from '@/lib/veo-receipt-capacity';
+import { physicalStorageHeadroom, receiptStorageAvailability } from '@/lib/veo-receipt-capacity';
 import { readOwnerCapacity, readStandbyCapacity } from '@/lib/veo-owner-capacity.mjs';
 export const dynamic = 'force-dynamic';
 const json = (body: any, status = 200) => NextResponse.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -23,7 +23,10 @@ export async function GET(request: NextRequest) {
             hosted && process.env.VEO_SHARD_03_READS === 'false' && process.env.VEO_SHARD_03_SECRET_KEY
                 ? readStandbyCapacity(process.env, signal).catch(() => null) : null
         ]);
-        return json({ ...result.data, history_sample: history, standby_sample: standby,
+        // Match the scheduled Database 2 thresholds for verified live samples.
+        const historySample = history && { ...history,
+            disk_pressure: physicalStorageHeadroom({ ...history, metrics_fresh: true }) === false };
+        return json({ ...result.data, history_sample: historySample, standby_sample: standby,
             receipt_uploads_available: receipts.available, receipt_uploads_reason: receipts.reason });
     } catch { return json({ error: 'Database storage health is unavailable' }, 503); }
 }

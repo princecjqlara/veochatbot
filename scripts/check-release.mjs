@@ -43,6 +43,13 @@ if (process.argv.includes('--built')) {
         const key = file.slice('src/app'.length, -3);
         if (!Object.hasOwn(built, key)) failures.push('Missing from production build ' + key);
     }
+    // A stale build can still serve removed endpoints, including the former
+    // browser and calendar transfers, even when every current route exists.
+    for (const key of Object.keys(built)) {
+        if (key.startsWith('/api/') && key.endsWith('/route') && !routes.includes('src/app' + key + '.ts')) {
+            failures.push('Removed API still in production build ' + key);
+        }
+    }
 }
 const versions = plan.map(item => item.name.split('_')[0]);
 console.log(JSON.stringify({
