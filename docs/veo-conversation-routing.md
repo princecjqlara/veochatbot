@@ -166,4 +166,12 @@ The earlier `verify-third-database.mjs` is for an empty candidate. It should no 
 
 On the installed standby, use `node --env-file=.env.local --env-file=.env.shard03.local scripts/setup-history-database-03.mjs trial` for a synthetic transaction. With the trusted CA above, it re-encrypts 25 invented records from the Database 2 key to the Database 3 key, compares the batch after reading through the service role, and rolls back. Expect `verifiedAndRolledBack=25` and `committed=false`. Run both read-only checks again afterwards. This rehearsal leaves Core's directory untouched. A future migration must also test directory cutover, recovery and reversal under concurrent reads.
 
+### Isolated recovery and size comparison
+
+With only the isolated local pilot database running, use `node --env-file=.env.local --env-file=.env.shard03.local scripts/rehearse-standby-recovery.mjs`. The script requires the original Windows profile, the protected Database 3 key copy and the verified Database 2 backups. It checks the local pilot identity and connects only to loopback. Keep the app and listener stopped. Stop the pilot database after the check.
+
+The rehearsal compares original ciphertext with the separately saved event records, encrypts complete calendar batches under the existing standby key, and reads every record through the local service role. It reverses each assignment in a temporary directory and confirms the source still reads. It then measures the same encrypted records in packed blocks, checks every digest and samples the packed reader. The transaction rolls back. No data or SQL is sent to the remote standby.
+
+The two size measurements cover the history relation and indexes for each layout. The packed result excludes the residual empty history table, system catalog growth and transfer overhead. Neither number predicts how much space the source database will return. A simulated directory update does not test the live pinned routing tables or concurrent application readers.
+
 Keep `VEO_SHARD_03_READS=false` until the secrets exposed during setup have been replaced, the host is monitored separately, readers have been deployed and an independent recovery copy has passed verification. Before placing records, implement and rehearse a destination-aware transfer and rollback with exact per-batch digest comparisons. Existing handoff tools target Database 2. Do not point them at Database 3. Never enable live assignments to a history-only destination.
