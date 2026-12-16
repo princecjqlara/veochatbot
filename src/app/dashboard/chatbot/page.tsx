@@ -1953,7 +1953,7 @@ export default function ChatbotPage() {
                         <div className="mt-4 border border-black bg-[#f8f8f8] p-3 flex items-start gap-2">
                             <Clock3 className="w-4 h-4 mt-0.5 flex-shrink-0" />
                             <p className="text-xs font-mono">
-                                Bot state uses a rolling seven-day activity window from the customer&apos;s latest message. Day 2–7 follow-ups require Meta Human Agent access for the connected app.
+                                Follow-ups start from the customer&apos;s latest message. Automated replies stop within 24 hours.
                             </p>
                         </div>
 
@@ -2041,7 +2041,7 @@ export default function ChatbotPage() {
                                         className="input-wireframe w-full mt-2 text-sm"
                                         placeholder="2, 3, 5, 7"
                                     />
-                                    <span className="block text-[10px] text-gray-500 mt-1">Days 2–7 send automatically with HUMAN_AGENT at the contact&apos;s best Philippine-time hour.</span>
+                                    <span className="block text-[10px] text-gray-500 mt-1">Days 2 to 7 prepare drafts for individual staff review at the contact&apos;s preferred time.</span>
                                 </label>
                             </div>
 
@@ -2056,7 +2056,7 @@ export default function ChatbotPage() {
                             </div>
 
                             <p className="mt-3 border border-amber-500 bg-amber-50 p-2 text-[11px] text-amber-900 font-mono">
-                                First-day sends use RESPONSE. On days 2–7, VeoBot sends the AI-personalized follow-up automatically with HUMAN_AGENT. Meta must approve Human Agent access for the connected app.
+                                After 24 hours, only staff may respond to unresolved inquiries. Open 7-day follow-ups to review each draft. No promotions.
                             </p>
                         </div>
 
@@ -2858,7 +2858,7 @@ export default function ChatbotPage() {
                         <div className="mt-3 border border-black bg-white p-3">
                             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                                 <div>
-                                    <p className="text-xs font-bold">Preview the next automated follow-up</p>
+                                    <p className="text-xs font-bold">Preview the next follow-up</p>
                                     <p className="mt-1 text-[10px] text-gray-500">Uses this test conversation and the current editor settings. It will not schedule or send anything.</p>
                                 </div>
                                 <div className="flex flex-col gap-2 sm:flex-row">
@@ -2870,7 +2870,7 @@ export default function ChatbotPage() {
                                         aria-label="Follow-up preview type"
                                     >
                                         <option value="quick">Quick · first 24 hours</option>
-                                        <option value="human_agent">Day 2–7 · Human Agent</option>
+                                        <option value="human_agent">Days 2 to 7 - Staff draft</option>
                                     </select>
                                     <button
                                         type="button"

@@ -15,10 +15,10 @@ function authenticated(request: NextRequest) {
     const expected = Buffer.from(`Bearer ${process.env.VEO_JAUCIAN_SECRET || ''}`), supplied = Buffer.from(request.headers.get('authorization') || '');
     return !!process.env.VEO_JAUCIAN_SECRET && expected.length === supplied.length && timingSafeEqual(expected, supplied);
 }
-async function handleRequest(request: NextRequest, operation: (db: HandoffDb) => Promise<NextResponse>) {
+async function handleRequest(request: NextRequest, operation: (db: HandoffDb, signal: AbortSignal) => Promise<NextResponse>) {
     if (!authenticated(request)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     try {
-        return await requestDeadline(signal => operation(getSupabaseAdmin(signal)), HANDOFF_TIMEOUT_MS, request.signal);
+        return await requestDeadline(signal => operation(getSupabaseAdmin(signal), signal), HANDOFF_TIMEOUT_MS, request.signal);
     } catch (error: any) {
         const status = error instanceof SyntaxError ? 400 : isSupabaseUnavailable(error) ? 503 : error.status || 503;
         if (status === 503) console.warn('[JAUCIAN_HANDOFF] unavailable', {
@@ -31,9 +31,9 @@ async function handleRequest(request: NextRequest, operation: (db: HandoffDb) =>
     }
 }
 export async function POST(request: NextRequest) {
-    return handleRequest(request, db => postHandoff(request, db));
+    return handleRequest(request, (db, signal) => postHandoff(request, db, signal));
 }
-async function postHandoff(request: NextRequest, db: HandoffDb) {
+async function postHandoff(request: NextRequest, db: HandoffDb, signal: AbortSignal) {
         const raw = await request.text(); if (Buffer.byteLength(raw) > 2000000) return NextResponse.json({ error: 'Workforce observation batch too large' }, { status: 413 });
         const body = JSON.parse(raw);
         if (!body || typeof body !== 'object' || Array.isArray(body)) return NextResponse.json({ error: 'Invalid workforce observation' }, { status: 400 });
@@ -42,7 +42,8 @@ async function postHandoff(request: NextRequest, db: HandoffDb) {
             if (!/^[a-f0-9]{48}$/.test(body.code || '') || !Number.isSafeInteger(body.telegram_user_id) || body.telegram_user_id <= 0 || !Number.isSafeInteger(body.chat_id) || body.chat_id >= 0 || (body.username != null && (typeof body.username !== 'string' || !/^[A-Za-z0-9_]{1,32}$/.test(body.username)))) return NextResponse.json({ error: 'Invalid Telegram pairing request' }, { status: 400 });
             const approved = (process.env.VEO_APPROVED_TELEGRAM_CHAT_IDS || '').split(',').map(v => v.trim());
             if (!approved.includes(String(body.chat_id))) return NextResponse.json({ error: 'Choose an approved VEO group' }, { status: 403 });
-            const verified = await (await import('@/lib/veo-jaucian')).jaucianRead(body.tenant_id, { resource: 'identity', chat_id: String(body.chat_id), user_id: String(body.telegram_user_id) });
+            const verified = await (await import('@/lib/veo-jaucian')).jaucianRead(body.tenant_id, { resource: 'identity', chat_id: String(body.chat_id), user_id: String(body.telegram_user_id) }, signal);
+            signal.throwIfAborted();
             if (verified.verified !== true || Number(verified.user_id) !== body.telegram_user_id || Number(verified.chat_id) !== body.chat_id) return NextResponse.json({ error: 'Telegram membership could not be verified' }, { status: 403 });
             const result = await db.rpc('veo_issue_telegram_pairing', { p_tenant: body.tenant_id, p_hash: createHash('sha256').update(body.code).digest('hex'), p_telegram: body.telegram_user_id, p_chat: body.chat_id, p_username: body.username || null });
             if (isSupabaseUnavailable(result.error)) throw result.error;
@@ -53,7 +54,8 @@ async function postHandoff(request: NextRequest, db: HandoffDb) {
             if (!/^[a-f0-9]{48}$/.test(body.code || '') || !Number.isSafeInteger(body.telegram_user_id) || body.telegram_user_id <= 0 || !Number.isSafeInteger(body.chat_id) || body.chat_id >= 0) return NextResponse.json({ error: 'Invalid Telegram link' }, { status: 400 });
             const approved = (process.env.VEO_APPROVED_TELEGRAM_CHAT_IDS || '').split(',').map(v => v.trim());
             if (!approved.includes(String(body.chat_id))) return NextResponse.json({ error: 'Choose an approved VEO group' }, { status: 403 });
-            const verified = await (await import('@/lib/veo-jaucian')).jaucianRead(body.tenant_id, { resource: 'identity', chat_id: String(body.chat_id), user_id: String(body.telegram_user_id) });
+            const verified = await (await import('@/lib/veo-jaucian')).jaucianRead(body.tenant_id, { resource: 'identity', chat_id: String(body.chat_id), user_id: String(body.telegram_user_id) }, signal);
+            signal.throwIfAborted();
             if (verified.verified !== true || Number(verified.user_id) !== body.telegram_user_id || Number(verified.chat_id) !== body.chat_id) return NextResponse.json({ error: 'Telegram membership could not be verified' }, { status: 403 });
             const result = await db.rpc('veo_confirm_telegram_link', { p_tenant: body.tenant_id, p_hash: createHash('sha256').update(body.code).digest('hex'), p_telegram: body.telegram_user_id, p_chat: body.chat_id, p_username: verified.username || null });
             if (isSupabaseUnavailable(result.error)) throw result.error;

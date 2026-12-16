@@ -11,7 +11,7 @@ vi.mock('@/lib/veo-budget', () => ({ refreshPageBudgets: m.budget }));
 vi.mock('@/lib/veo-source-jobs', () => ({ processVeoSourceJobs: m.sourceJobs }));
 vi.mock('@/app/api/facebook/webhook/route', () => ({ POST: vi.fn() }));
 import { GET } from './route';
-beforeEach(() => { m.guard.mockReset().mockResolvedValue({ optional_work_paused: false });m.maintenanceGuard.mockReset().mockImplementation((...args) => m.guard(...args));m.sourceJobs.mockReset().mockResolvedValue({ retried: 0 });m.photoCleanup.mockReset().mockResolvedValue({ removed: 3 }); });
+beforeEach(() => { vi.stubEnv('VEO_JAUCIAN_SECRET','test-bridge');vi.stubEnv('VEO_JAUCIAN_URL','https://jaucian.test');m.guard.mockReset().mockResolvedValue({ optional_work_paused: false });m.maintenanceGuard.mockReset().mockImplementation((...args) => m.guard(...args));m.sourceJobs.mockReset().mockResolvedValue({ retried: 0 });m.photoCleanup.mockReset().mockResolvedValue({ removed: 3 }); });
 afterEach(() => { vi.unstubAllEnvs();vi.unstubAllGlobals(); vi.clearAllMocks(); });
 describe('workspace delivery and maintenance independence', () => {
     it('continues financial upkeep and bounded receipt-source checks during a bulk data budget pause', async () => {
@@ -157,4 +157,14 @@ describe('workspace delivery and maintenance independence', () => {
         expect(m.rpc).toHaveBeenCalledWith('veo_claim_submissions');
         expect(m.events).not.toHaveBeenCalled();
     });
+});
+
+it('preserves salary maintenance without leasing submissions when the bridge is unavailable',async()=>{
+    vi.stubEnv('VEO_WORKSPACE_ENABLED','true');vi.stubEnv('CRON_SECRET','cron');vi.stubEnv('VEO_JAUCIAN_SECRET','');
+    m.rpc.mockImplementation(async name => ({data:name==='veo_claim_submissions'?[]:true}));
+    const response=await GET(new NextRequest('https://veo.test/api/cron/workspace',{headers:{Authorization:'Bearer cron'}}));
+    expect(await response.json()).toMatchObject({delivery_configured:false,submissions:0,integration:{reason:'jaucian_not_configured'}});
+    expect(m.sync).not.toHaveBeenCalled();
+    const names=m.rpc.mock.calls.map(x=>x[0]);
+    expect(names).toContain('veo_maintenance');expect(names).not.toContain('veo_claim_submissions');
 });

@@ -1,3 +1,4 @@
+import { browserArchiveEnabled } from '@/lib/browser-archive-policy';
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionFromRequest } from '@/lib/get-session';
 import { uuid, workspaceEnabled, workspaceScope } from '@/lib/veo-workspace';
@@ -14,6 +15,7 @@ const maxPacket = 262144 + 28;
 
 export async function POST(request: NextRequest) {
     if (request.headers.get('origin') !== request.nextUrl.origin || request.headers.get('x-veo-archive') !== '1') return json({error:'Invalid archive request'}, 403);
+    if (process.env.VEO_HISTORY_TRANSFERS_ENABLED !== 'true' || !browserArchiveEnabled(false)) return json({ skipped: 'disabled' });
     try {
         const session = await getSessionFromRequest(request);
         if (!session?.user?.id) return json({ error: 'Sign in required' }, 401);

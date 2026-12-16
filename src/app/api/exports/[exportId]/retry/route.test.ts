@@ -44,6 +44,7 @@ function createSupabaseMock() {
 
     const update: Record<string, any> = {};
     update.update = vi.fn(() => update);
+    update.gt = vi.fn(() => update);
     update.eq = vi.fn(() => update);
     update.select = vi.fn(() => update);
     update.maybeSingle = vi.fn().mockResolvedValue({ data: { id: 'job_1' }, error: null });
@@ -71,6 +72,7 @@ describe('POST /api/exports/[exportId]/retry', () => {
 
         expect(response.status).toBe(200);
         expect(mocks.userHasPageAccess).toHaveBeenCalledWith('user_2', 'page_1', expect.any(Request));
+        expect(update.gt).toHaveBeenCalledWith('expires_at',expect.any(String));
         expect(update.update).toHaveBeenCalledWith(expect.objectContaining({ status: 'queued' }));
         expect(mocks.processConversationExportQueue).toHaveBeenCalledWith({
             jobId: 'job_1', maxBatches: 1, maxDurationMs: 240_000

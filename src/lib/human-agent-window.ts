@@ -4,6 +4,12 @@ export const HUMAN_AGENT_REPLY_WINDOW_MS = 7 * STANDARD_REPLY_WINDOW_MS;
 // Leave a little room for upload/API latency at the edge of Meta's window.
 const SEND_SAFETY_MARGIN_MS = 60 * 1000;
 
+export function canAutomateReply(lastInboundAt: string | null | undefined, now = new Date()): boolean {
+    if (!lastInboundAt) return false;
+    const age = now.getTime() - Date.parse(lastInboundAt);
+    return age >= 0 && age < STANDARD_REPLY_WINDOW_MS - SEND_SAFETY_MARGIN_MS;
+}
+
 export function getManualReplyMessagingType(
     lastInboundAt: string | null | undefined,
     now: Date = new Date()

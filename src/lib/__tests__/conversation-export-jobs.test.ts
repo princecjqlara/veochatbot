@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
     getSupabaseAdmin: vi.fn(),
@@ -82,7 +82,7 @@ function createSupabaseMock(job: Record<string, unknown>) {
                 return {
                     update: vi.fn((value: Record<string, unknown>) => {
                         updates.push(value);
-                        return queryBuilder({ data: null, error: null });
+                        return queryBuilder({ data: {id:job.id}, error: null });
                     })
                 };
             }
@@ -98,7 +98,9 @@ function createSupabaseMock(job: Record<string, unknown>) {
 }
 
 describe('conversation export background worker', () => {
+    afterEach(()=>{vi.unstubAllEnvs();});
     beforeEach(() => {
+        vi.stubEnv('VEO_WORKSPACE_ENABLED','false');
         vi.clearAllMocks();
         mocks.isFacebookReauthRequired.mockReturnValue(false);
         mocks.getConversationForPsid.mockResolvedValue({
@@ -254,5 +256,45 @@ describe('conversation export background worker', () => {
         expect(updates[0]).toMatchObject({ status: 'running', error_message: null });
         expect(updates[0].claim_token).toMatch(/^[0-9a-f-]{36}$/);
         expect(updates.at(-1)).toMatchObject({ status: 'completed', claim_token: null });
+    });
+});
+
+describe('workspace history CSV', () => {
+    const events = [1,2,1,2].map((n,i) => ({
+        event_key: 'key'+i, occurred_at: '2026-11-20T00:00:00.00000'+i+'+00:00',
+        messages: [{ s: 'psid_'+n, r: 'fb_page_1', m: 'mid'+i, t: 'test'+i }]
+    }));
+    async function run(scope: string, batch: unknown, revoked = false) {
+        vi.stubEnv('VEO_WORKSPACE_ENABLED','true');
+        const job = baseJob({ scope });
+        const fixture = createSupabaseMock(job);
+        let calls = 0;
+        fixture.supabase.rpc.mockImplementation(async (name: string) => {
+            if (name === 'veo_scope') return {data:{page_ids:revoked && calls++ ? [] : [job.page_id]}};
+            if (name === 'veo_export_history') return {data:batch};
+            return {data:[job]};
+        });
+        mocks.getSupabaseAdmin.mockReturnValue(fixture.supabase);
+        try {
+            const result = await processOneConversationExportBatch('job_1');
+            expect(fixture.supabase.rpc).toHaveBeenCalledWith('veo_export_history',{p_job:job.id,p_claim:job.claim_token});
+            return {...fixture,result};
+        } finally { vi.unstubAllEnvs(); }
+    }
+    it.each(['selected','all'])('preserves ordered rows and counts on retry for %s',async scope=>{
+        const selected=scope==='selected', batch={events,processed:4,cursor:null,conversations:selected?1:2};
+        const a=await run(scope,batch),b=await run(scope,batch);
+        expect(a.result).toMatchObject({complete:true,messages:selected?2:4});
+        expect(a.updates.at(-1)).toMatchObject({conversation_count:batch.conversations,message_count:selected?2:4});
+        const csv=a.upload.mock.calls[0][1].toString();
+        expect(csv).toBe(b.upload.mock.calls[0][1].toString());
+        expect(csv.match(/test\d/g)).toEqual(selected?['test0','test2']:['test0','test1','test2','test3']);
+        expect(csv).toContain('00:00:00.000002+00:00');
+    });
+    it('publishes nothing when history is incomplete or access changes before upload',async()=>{
+        for (const fixture of [await run('all',null),await run('all',{events,processed:4,cursor:null,conversations:2},true)]) {
+            expect(fixture.result).toMatchObject({complete:false,error:expect.any(String)});
+            expect(fixture.upload).not.toHaveBeenCalled();
+        }
     });
 });

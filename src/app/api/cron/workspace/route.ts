@@ -1,3 +1,4 @@
+import { jaucianConnection, postJaucian } from '@/lib/jaucian-connection';
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabase';
 import { syncTelegramWorkforce } from '@/lib/veo-telegram-sync';
@@ -28,8 +29,9 @@ async function processWorkspace(request: NextRequest) {
     try {
         // Editor eligibility and delivery continue independently of salary
         // upkeep. The dedicated receipt-photos job owns global expiry sweeps.
-        let integration: any = { retry: true };
-        try { integration = await syncTelegramWorkforce(); } catch { /* The next scheduled run retries. */ }
+        const bridge = jaucianConnection();
+        let integration: any = bridge ? { retry: true } : { retry: true, reason: 'jaucian_not_configured' };
+        if (bridge) try { integration = await syncTelegramWorkforce(); } catch { /* The next scheduled run retries. */ }
         // Expiry is enforced independently of delivery. A failed deletion remains visible and retries.
         const receiptDeletion = await queueReceiptDeletions(db);
         let disciplineRetry = false;
@@ -81,7 +83,7 @@ async function processWorkspace(request: NextRequest) {
         catch { autoApprovalRetry = true; }
         const approved = await db.rpc('veo_enqueue_approved_deal_reviews', { p_limit: 20 });
         if (approved.error) throw new Error('Approved receipt queue unavailable');
-        const claimed = await db.rpc('veo_claim_submissions');
+        const claimed = bridge ? await db.rpc('veo_claim_submissions') : { data: [], error: null };
         if (claimed.error) throw new Error('Delivery queue unavailable');
         let photoCleanupRetry = false;
         for (const s of claimed.data || []) {
@@ -108,12 +110,10 @@ async function processWorkspace(request: NextRequest) {
                     } else { status = 'blocked'; failure = 'Eligibility or page access changed; review and resubmit'; }
                 }
                 else {
-                    const target = new URL('/api/veo/handoff', process.env.VEO_JAUCIAN_URL);
-                    if (target.protocol !== 'https:') throw new Error('Secure Jaucian URL required');
-                    const response = await fetch(target, { method: 'POST', headers: { Authorization: `Bearer ${process.env.VEO_JAUCIAN_SECRET}`, 'Content-Type': 'application/json' },
-                        body: JSON.stringify(eligibility.data), signal: AbortSignal.timeout(15000) });
+                    if (!bridge) throw Error('Jaucian connection unavailable');
+                    const response = await postJaucian(bridge, eligibility.data, 15000);
                     const receipt = await response.json();
-                    if (!response.ok || !receipt.ok) throw new Error('Jaucian handoff unavailable');
+                    if (!response.ok || receipt.ok !== true) throw new Error('Jaucian handoff unavailable');
                     if (receipt.status === 'sent') status = 'delivered';
                     if (receipt.status === 'cancelled') { status = 'blocked'; failure = 'Telegram acknowledgment requires reconciliation; duplicate resend suppressed'; }
                 }
@@ -125,6 +125,6 @@ async function processWorkspace(request: NextRequest) {
                 catch { photoCleanupRetry = true; } // Independent photo cron retries without replaying delivery.
             }
         }
-        return NextResponse.json({ ok: !disciplineRetry && !autoApprovalRetry && !photoCleanupRetry, discipline_retry: disciplineRetry, auto_approval_retry: autoApprovalRetry, photo_cleanup_retry: photoCleanupRetry, processed, submissions: claimed.data?.length || 0, integration, receipt_deletion: receiptDeletion, optional_work_paused: optionalWorkPaused, maintenance_retry: maintenanceRetry, event_collection_deferred: optionalWorkPaused, budget_retry: budgetRetry, intake_retry: intakeRetry, source_retry: sourceRetry, operations_retry: !!operations.error, cleanup: operations.data || null }, { status: disciplineRetry || autoApprovalRetry || photoCleanupRetry ? 503 : 200 });
+        return NextResponse.json({ ok: !disciplineRetry && !autoApprovalRetry && !photoCleanupRetry, discipline_retry: disciplineRetry, auto_approval_retry: autoApprovalRetry, photo_cleanup_retry: photoCleanupRetry, processed, delivery_configured: !!bridge, submissions: claimed.data?.length || 0, integration, receipt_deletion: receiptDeletion, optional_work_paused: optionalWorkPaused, maintenance_retry: maintenanceRetry, event_collection_deferred: optionalWorkPaused, budget_retry: budgetRetry, intake_retry: intakeRetry, source_retry: sourceRetry, operations_retry: !!operations.error, cleanup: operations.data || null }, { status: disciplineRetry || autoApprovalRetry || photoCleanupRetry ? 503 : 200 });
     } catch (e: any) { return NextResponse.json({ ok: false, error: e.message }, { status: 503 }); }
 }

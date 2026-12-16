@@ -11,8 +11,8 @@ function request(body?: ArrayBuffer,id?: string,download=false) {
         method:'POST',body,headers:{origin,'x-veo-archive':'1',...(id?{'x-archive-id':id}:{})}
     }));
 }
-beforeEach(()=>{
-    vi.resetAllMocks();
+beforeEach(()=>{vi.stubEnv('VEO_HISTORY_TRANSFERS_ENABLED','true');
+    vi.resetAllMocks();vi.stubEnv('NEXT_PUBLIC_VEO_CALENDAR_ARCHIVE_ENABLED','true');
     vi.stubEnv('NEXTAUTH_SECRET','calendar-test-secret');
     m.session.mockResolvedValue({user:{id:'owner'}});
     m.scope.mockResolvedValue({role:'owner',tenant_id:'tenant',page_ids:['page']});
@@ -33,5 +33,28 @@ it('exports a saved copy without retiring rows, then commits after backup readba
 it('denies staff before offering any calendar records',async()=>{
     m.scope.mockResolvedValue({role:'member',page_ids:['page']});
     expect((await request()).status).toBe(403);
+    expect(m.rpc).not.toHaveBeenCalled();
+});
+
+it('can read an existing packet during a pause without accepting a transfer', async()=>{
+    const offer=await request(), id=offer.headers.get('x-archive-id')!, bytes=await offer.arrayBuffer();
+    vi.stubEnv('NEXT_PUBLIC_VEO_CALENDAR_ARCHIVE_ENABLED', undefined);
+    vi.stubEnv('VEO_HISTORY_TRANSFERS_ENABLED', undefined);
+    vi.clearAllMocks();
+    expect(await (await request()).json()).toEqual({skipped:'disabled'});
+    expect(await (await request(bytes,id)).json()).toEqual({skipped:'disabled'});
+    expect((await request(undefined,undefined,true)).status).toBe(400);
+    expect(m.session).not.toHaveBeenCalled();
+    expect(await (await request(bytes,id,true)).json()).toEqual({page:'page',rows:[{message_id:'example'}]});
+    m.scope.mockResolvedValue({role:'member',page_ids:['page']});
+    expect((await request(bytes,id,true)).status).toBe(403);
+    expect(m.rpc).not.toHaveBeenCalled();
+    expect(m.upload).not.toHaveBeenCalled();
+    expect(m.download).not.toHaveBeenCalled();
+});
+
+it('requires fresh server opt-in even if the prior archive control is enabled', async () => {
+    vi.stubEnv('VEO_HISTORY_TRANSFERS_ENABLED', undefined);
+    expect(await (await request()).json()).toEqual({skipped:'disabled'});
     expect(m.rpc).not.toHaveBeenCalled();
 });

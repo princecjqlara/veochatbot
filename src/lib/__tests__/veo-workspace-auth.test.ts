@@ -6,11 +6,21 @@ import { middleware } from '@/middleware';
 import { passwordHash, passwordMatches } from '@/lib/veo-workspace';
 
 describe('VEO authentication boundary', () => {
+    it('retires bulk send requests before session or database reads', async () => {
+        const fetcher = vi.fn();
+        vi.stubGlobal('fetch', fetcher);
+        for (const path of ['/api/campaigns', '/api/campaigns/id/send','/api/cron/campaign-loop','/api/cron/campaign-scheduled',
+            '/api/facebook/messages/send','/api/pages/id/contacts/tracked-bulk-message']) {
+            const result = await middleware(new NextRequest('https://veo.test' + path, { method: path.includes('/cron/') ? 'GET' : 'POST' }));
+            expect(result.status).toBe(410);
+        }
+        expect(fetcher).not.toHaveBeenCalled();
+    });
     it('blocks suspended old sessions on legacy messaging and data endpoints before resource work', async () => {
         vi.stubEnv('VEO_WORKSPACE_ENABLED', 'true');vi.mocked(getToken).mockResolvedValue({ id: 'member' });
         const fetcher = vi.fn(async () => new Response(JSON.stringify({ suspension: { id: 'suspension', reason: 'Review' } })));
         vi.stubGlobal('fetch', fetcher);
-        for (const path of ['/api/facebook/messages/send', '/api/campaigns', '/api/exports']) {
+        for (const path of ['/api/pages/example/history', '/api/campaigns', '/api/exports']) {
             const response = await middleware(new NextRequest('https://veo.test' + path));
             expect(response.status).toBe(403);expect((await response.json()).code).toBe('ACCOUNT_SUSPENDED');
         }

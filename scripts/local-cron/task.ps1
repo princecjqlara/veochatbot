@@ -32,10 +32,24 @@ if($Action -eq 'Install'){
     Wait-CronRunner
     Write-Output 'Local cron installed and started for the current Windows user. It restarts at sign-in and is checked every minute.'
 }elseif($Action -eq 'Start'){
+    $cronTask=Get-ScheduledTask -TaskName $cronTaskName
+    $cronHost=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $expectedArgs='-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "'+(Join-Path $PSScriptRoot 'run-task.ps1')+'"'
+    if($cronTask.Actions.Count -ne 1 -or $cronTask.Actions[0].Execute -ne $cronHost -or
+       $cronTask.Actions[0].Arguments -ne $expectedArgs -or $cronTask.Actions[0].WorkingDirectory -ne $cronRepo){
+        throw 'Scheduled task does not match this VEO runner'
+    }
     & $cronNode (Join-Path $PSScriptRoot 'configure.mjs') --enable
     if($LASTEXITCODE -ne 0){throw 'Cron configuration failed'}
-    Start-ScheduledTask -TaskName $cronTaskName
-    Wait-CronRunner
+    try {
+        if($cronTask.State -eq 'Disabled'){Enable-ScheduledTask -TaskName $cronTaskName | Out-Null}
+        Start-ScheduledTask -TaskName $cronTaskName
+        Wait-CronRunner
+    } catch {
+        if($cronTask.State -eq 'Disabled'){Disable-ScheduledTask -TaskName $cronTaskName | Out-Null}
+        & $cronNode (Join-Path $PSScriptRoot 'control.mjs') stop
+        throw
+    }
 }elseif($Action -eq 'Stop' -or $Action -eq 'Remove'){
     & $cronNode (Join-Path $PSScriptRoot 'control.mjs') stop
     if($LASTEXITCODE -ne 0){throw 'Cron stop failed'}

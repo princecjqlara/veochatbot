@@ -1,3 +1,5 @@
+import { requireStorageForOptionalWork } from '@/lib/veo-storage-health';
+import { rejectUnauthorizedCron } from '@/lib/cron-auth';
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabase';
 import { processDueFollowUpAutomationSteps } from '@/lib/workflow-automations';
@@ -12,27 +14,31 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
 
 // GET /api/cron/follow-up-automations - Called by cron-jobs.org every minute.
-export async function GET(_request: NextRequest) {
+export async function GET(request: NextRequest) {
+    const denied = rejectUnauthorizedCron(request);
+    if (denied) return denied;
     const startTime = Date.now();
     let metaAds: Record<string,unknown> = {skipped:true};
 
     if (process.env.VEO_WORKSPACE_ENABLED === 'true') {
-        // The Meta-ads piggyback stays authenticated: cron-jobs.org calls this
-        // route without a secret, so scheduled ad refresh keeps its own check.
-        const hasCronSecret = !!process.env.CRON_SECRET && _request.headers.get('authorization') === `Bearer ${process.env.CRON_SECRET}`;
-        if (!hasCronSecret) {
-            metaAds = { skipped: true, reason: 'cron_secret_required' };
-        } else {
-            waitUntil(runScheduledMetaAds().then(result => {
-                console.info('[META_ADS_EXISTING_CRON]', {complete:result.complete,skipped:!!result.skipped,reason:result.reason||null,attempted:result.reports.filter(r=>!r.skipped).length});
-            }).catch(()=>{console.warn('[META_ADS_EXISTING_CRON] Automatic refresh needs retry');}));
-            metaAds={accepted:true,interval_minutes:60,trigger:'existing_follow_up_cron'};
+        try {
+            await requireStorageForOptionalWork(getSupabaseAdmin());
+        } catch {
+            return NextResponse.json({ success: false, deferred: true, reason: 'database_recovery' },
+                { status: 503, headers: { 'Cache-Control': 'no-store', 'Retry-After': '60' } });
         }
+        waitUntil(runScheduledMetaAds().then(result => {
+            console.info('[META_ADS_EXISTING_CRON]', {complete:result.complete,skipped:!!result.skipped,reason:result.reason||null,attempted:result.reports.filter(r=>!r.skipped).length});
+        }).catch(()=>{console.warn('[META_ADS_EXISTING_CRON] Automatic refresh needs retry');}));
+        metaAds={accepted:true,interval_minutes:60,trigger:'existing_follow_up_cron'};
     }
 
     try {
         let inboundRecovery: Record<string, unknown>;
-        try { inboundRecovery = await recoverMissingChatbotMessages(); }
+        try {
+            inboundRecovery = process.env.VEO_WORKSPACE_ENABLED === 'true' && Math.floor(Date.now() / 60_000) % 5 !== 0
+                ? { skipped: true, reason: 'recovery_scan_not_due' } : await recoverMissingChatbotMessages();
+        }
         catch (error) {
             inboundRecovery = { failed: true, message: error instanceof Error ? error.message : String(error) };
             console.warn('Messenger inbound recovery needs retry:', error);
@@ -54,9 +60,6 @@ export async function GET(_request: NextRequest) {
             intakeReviews = { failed: true, message: error instanceof Error ? error.message : String(error) };
             console.warn('End-of-day intake review failed:', error);
         }
-        // Follow-ups are this route's primary job. Run them before the nested
-        // campaign worker, which can consume almost the entire external cron
-        // request timeout when campaign delivery is slow.
         const result = await processDueFollowUpAutomationSteps({
             supabase: getSupabaseAdmin(),
             limit: 10
@@ -66,37 +69,10 @@ export async function GET(_request: NextRequest) {
             limit: 20
         });
 
-        // Reuse the already-configured minute job on cron-jobs.org to advance
-        // durable immediate campaigns. Atomic recipient claims make this safe
-        // even when a separate campaign-scheduled job also exists.
-        let campaignWorker: Record<string, unknown> = { skipped: true };
-        try {
-            const campaignUrl = new URL('/api/cron/campaign-scheduled', _request.url);
-            const campaignResponse = await fetch(campaignUrl, {
-                method: 'GET',
-                cache: 'no-store',
-                signal: AbortSignal.timeout(25_000)
-            });
-            const campaignBody = await campaignResponse.json().catch(() => ({}));
-            campaignWorker = {
-                ok: campaignResponse.ok,
-                status: campaignResponse.status,
-                ...campaignBody
-            };
-        } catch (campaignError) {
-            campaignWorker = {
-                ok: false,
-                retryable: true,
-                message: campaignError instanceof Error ? campaignError.message : String(campaignError)
-            };
-            console.warn('Campaign continuation from follow-up cron failed:', campaignError);
-        }
-
         return NextResponse.json({
             success: true,
             ...result,
             chatbotFollowUps,
-            campaignWorker,
             messagingAutoTag,
             intakeReviews,
             inboundRecovery,

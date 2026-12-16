@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { ROOT,repo,save } from './common.mjs';
 const actions={
     typecheck:['node_modules/typescript/bin/tsc','--noEmit','--incremental','false','-p','tsconfig.check.json'],
-    regression:['node_modules/vitest/vitest.mjs','run','--maxWorkers=1','--minWorkers=1',
+    regression:['node_modules/vitest/vitest.mjs','run','--maxWorkers=1',
         'scripts/local-test/security.test.mjs','src/lib/__tests__/local-backend.test.ts','src/lib/__tests__/local-contact-events.test.ts',
         'src/lib/__tests__/supabase-client.test.ts','src/lib/__tests__/page-access.test.ts','src/lib/__tests__/veo-receipt-availability.test.ts',
         'src/lib/__tests__/veo-workspace-auth.test.ts','src/lib/__tests__/workspace-session-jwt.test.ts','src/lib/__tests__/workspace-request-scope.test.ts',

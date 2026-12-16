@@ -1,3 +1,4 @@
+import { browserArchiveEnabled } from '@/lib/browser-archive-policy';
 import { randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionFromRequest } from '@/lib/get-session';
@@ -12,13 +13,16 @@ const limit = 262144;
 
 export async function POST(req: NextRequest) {
     if (!workspaceEnabled() || req.headers.get('origin') !== req.nextUrl.origin || req.headers.get('x-veo-archive') !== '1') return json({},403);
+    const download = req.nextUrl.searchParams.get('download') === '1';
+    const id = req.headers.get('x-archive-id');
+    if (download && !id) return json({},400);
+    if (!download && (process.env.VEO_HISTORY_TRANSFERS_ENABLED !== 'true' || !browserArchiveEnabled(true))) return json({ skipped: 'disabled' });
     try {
         const actor = (await getSessionFromRequest(req))?.user?.id;
         if (!actor) return json({},401);
         const scope = await workspaceScope(actor,req);
         if (scope?.role !== 'owner' || !scope.page_ids.length) return json({},403);
-        const db = getSupabaseAdmin(req.signal);
-        const id = req.headers.get('x-archive-id');
+
         if (id) {
             if (!uuid(id) || !req.body) return json({},400);
             const reader = req.body.getReader(), chunks: Uint8Array[] = [];
@@ -33,10 +37,11 @@ export async function POST(req: NextRequest) {
             const bytes = Buffer.concat(chunks);
             const packet = JSON.parse(restoreBrowserCopy(bytes,actor,scope.tenant_id,id).toString('utf8'));
             if (packet.category !== 'calendar' || !scope.page_ids.includes(packet.page)) return json({},403);
-            if (req.nextUrl.searchParams.get('download') === '1') {
+            if (download) {
                 return json({page:packet.page,rows:packet.rows});
             }
             // Preserve an immutable recovery copy before atomically retiring identical rows.
+            const db = getSupabaseAdmin(req.signal);
             const store = db.storage.from('veo-head-calendar-backups');
             const path = scope.tenant_id+'/calendar/'+actor+'/'+id+'.bin';
             const upload = await store.upload(path,bytes,{upsert:false,contentType:'application/octet-stream'});
@@ -51,7 +56,7 @@ export async function POST(req: NextRequest) {
         const index = Number(req.nextUrl.searchParams.get('page') || 0);
         if (!Number.isSafeInteger(index) || index < 0) return json({},400);
         const page = scope.page_ids[index % scope.page_ids.length];
-        const result = await db.rpc('veo_head_calendar_batch',{p_actor:actor,p_page:page});
+        const result = await getSupabaseAdmin(req.signal).rpc('veo_head_calendar_batch',{p_actor:actor,p_page:page});
         if (result.error) throw result.error;
         if (!result.data?.length) return json({queue_empty:true,page_count:scope.page_ids.length});
         const rows = result.data.slice();

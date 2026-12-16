@@ -1,5 +1,6 @@
 'use client';
 
+import { invalidateRequests } from '@/lib/request-gate';
 import { useSession } from 'next-auth/react';
 import { useEffect, useState, useCallback, useRef } from 'react';
 import {
@@ -94,7 +95,7 @@ export default function WelcomePage() {
 
     useEffect(() => {
         const controller = new AbortController(); void fetchConfig(controller.signal);
-        return () => { controller.abort(); generation.current++; };
+        return () => { controller.abort(); invalidateRequests(generation); };
     }, [fetchConfig, retry]);
 
     // Save config

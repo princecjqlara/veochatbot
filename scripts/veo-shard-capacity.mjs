@@ -1,0 +1,98 @@
+// Aggregate-only inventory of the pinned pair. No worker leases or writes.
+import assert from 'node:assert/strict';
+import {maintenanceClient,storageJob} from './lib/veo-paused-maintenance.mjs';
+import {secondaryClient} from './lib/veo-second-database.mjs';
+import {historyHost,checkHost,placementTarget} from './lib/veo-history-capacity.mjs';
+import {storageGate,matchingHistoryBatches} from './lib/veo-headroom.mjs';
+import {SHARD_OWNER} from '../src/lib/veo-shard-history.mjs';
+import {controls} from './lib/veo-calendar-handoff.mjs';
+import {readStandbyCapacity} from '../src/lib/veo-owner-capacity.mjs';
+import {standbyScenario} from './lib/veo-standby-capacity.mjs';
+
+// 31 active retained days from the 2026-12-15 pre-transfer --growth run.
+// Moving records out of the inbox biases a new retained-only sample downward.
+// Stress each project independently. This is not a prediction of future mix.
+const stressBytes=28687258;
+const db=maintenanceClient(),owner=secondaryClient();
+const report={measuredAt:new Date().toISOString(),stressBytes,placementTarget};
+const one=async(c,q,p)=>(await c.query(q,p)).rows[0];
+async function measure(c,remote){
+    await c.connect();
+    await c.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL jit=off; SET LOCAL statement_timeout='35s'; SET LOCAL timezone='UTC'; SET LOCAL max_parallel_workers_per_gather=0; SET LOCAL work_mem='2MB'");
+    const sample=await historyHost(remote);
+    const bytes=Number((await one(c,'SELECT pg_database_size(current_database()) bytes')).bytes);
+    assert(Number.isSafeInteger(bytes)&&bytes>0);
+    const gate=storageGate(bytes);
+    const days=Math.max(0,Math.floor((gate.optionalWorkRemainingBytes-1)/stressBytes));
+    return {bytes,...gate,belowTarget:bytes<placementTarget,fullStressDaysBelowPause:days,
+        maxDailyGrowthForWeek:Math.max(0,Math.floor((gate.optionalWorkRemainingBytes-1)/7)),
+        weeklyStressBytes:bytes+7*stressBytes,maintenanceResources:checkHost(sample),sample};
+}
+try{
+    [report.core,report.owner]=await Promise.all([measure(db,false),measure(owner,true)]);
+    if((await one(db,"SELECT to_regclass('app_private.veo_growth_samples') IS NOT NULL ok")).ok){
+        const {state,gate}=await one(db,'SELECT public.veo_storage_status() state, public.veo_event_archive_readiness() gate');
+        report.protection={upkeepFresh:state.maintenance_healthy,maintenanceAt:state.maintenance_at,
+            coreDiskFresh:state.metrics_fresh,ownerFresh:state.growth?.owner_fresh,ownerCheckedAt:state.growth?.owner_checked_at,
+            importsPaused:state.growth?.pause_imports,archiveGate:gate};
+        for(const [index,host] of [report.core,report.owner].entries()){
+            const {risk}=await one(db,'SELECT app_private.veo_growth_estimate($1,$2) risk',[index+1,host.bytes]);
+            assert(risk.stress_daily_bytes>=stressBytes);
+            host.growth=risk;
+            host.fullStressDaysBelowPause=risk.full_days;
+            host.weeklyStressBytes=host.bytes+7*risk.stress_daily_bytes;
+            host.weeklyReductionRequired=Math.max(0,host.weeklyStressBytes-host.optionalWorkLimitBytes+1);
+        }
+    }
+    const source=await one(db,`SELECT count(*)::int inbox,
+        (SELECT count(*)::int FROM veo_routing.offloaded) pilot,
+        (SELECT coalesce(sum(rows_verified),0)::int FROM veo_routing.history) pilot_directory,
+        (SELECT count(*)::int FROM app_private.veo_event_archive_keys) archive,
+        (SELECT count(*)::int FROM app_private.veo_calendar_messages_compact WHERE history_number IS NOT NULL) linked,
+        (SELECT count(*)::int FROM app_private.veo_calendar_messages_compact WHERE history_number IS NOT NULL AND history_evidence IS NULL) cleared,
+        (SELECT coalesce(sum(rows_verified),0)::int FROM veo_routing.calendar_batches WHERE owner_id=$1) directory,
+        (SELECT count(*)::int FROM veo_routing.pages WHERE route_writes) routing_pages,
+        (SELECT count(*)::int FROM cron.job WHERE active) active_jobs,
+        (SELECT count(*)::int FROM cron.job WHERE active AND (${storageJob})) storage_jobs,
+        (SELECT count(*)::int FROM pg_index WHERE NOT indisvalid OR NOT indisready) invalid_indexes,
+        pg_total_relation_size('public.veo_event_inbox') inbox_bytes,
+        pg_total_relation_size('app_private.veo_calendar_messages_compact') calendar_bytes
+        FROM public.veo_event_inbox`,[SHARD_OWNER]);
+    const actual=await one(owner,`SELECT pg_total_relation_size('veo_messages.history') history_bytes,
+        (SELECT count(*)::int FROM pg_index WHERE NOT indisvalid OR NOT indisready) owner_invalid_indexes,
+        EXISTS(SELECT FROM veo_messages.identity WHERE id=$1) identity_verified`,[SHARD_OWNER]);
+    assert(actual.identity_verified);
+    const directory=(await db.query(`SELECT h.batch,sum(h.rows_verified)::int n
+        FROM veo_routing.history h JOIN veo_routing.lanes l ON l.id=h.lane_id
+        WHERE l.owner_id=$1 GROUP BY h.batch
+        UNION ALL SELECT batch,rows_verified FROM veo_routing.calendar_batches WHERE owner_id=$1`,[SHARD_OWNER])).rows;
+    const stored=(await owner.query('SELECT batch,count(*)::int n FROM veo_messages.history GROUP BY batch')).rows;
+    actual.stored=stored.reduce((sum,row)=>sum+row.n,0);
+    report.historyBatches={expected:directory.length,stored:stored.length,matched:matchingHistoryBatches(directory,stored)};
+    report.counts={...source,...actual,total:source.inbox+source.archive+source.pilot+source.linked};
+    report.controls=await one(db,controls);
+    delete report.controls.pending_signature;
+    const mismatch=await one(db,`WITH counts AS (SELECT history_number,count(*) n
+       FROM app_private.veo_calendar_messages_compact WHERE history_number IS NOT NULL GROUP BY 1)
+       SELECT count(*)::int n FROM veo_routing.calendar_batches b LEFT JOIN counts c ON b.number=c.history_number
+       WHERE b.rows_verified IS DISTINCT FROM c.n`);
+    report.countsReconciled=report.historyBatches.matched && source.pilot===source.pilot_directory && source.linked===source.directory &&
+       source.pilot+source.linked===actual.stored && mismatch.n===0;
+    report.bothBelowTarget=report.core.belowTarget&&report.owner.belowTarget;
+    report.weeklyStressFits=[report.core,report.owner].every(p=>p.fullStressDaysBelowPause>=7);
+    if(process.argv.includes('--include-standby')){
+        assert.equal(process.env.VEO_SHARD_03_READS,'false');
+        report.standby=standbyScenario([report.core,report.owner],await readStandbyCapacity(),stressBytes);
+        if(report.standby.diskPressure || report.standby.shortfallAtEqualSizeBytes>0)process.exitCode=2;
+    }
+    if(!report.protection?.upkeepFresh || !report.protection.ownerFresh || !report.protection.coreDiskFresh ||
+        report.protection.importsPaused!==false || source.storage_jobs!==1 || !report.countsReconciled ||
+        source.invalid_indexes || actual.owner_invalid_indexes || !report.bothBelowTarget ||
+        !report.weeklyStressFits || !report.core.maintenanceResources || !report.owner.maintenanceResources)process.exitCode=2;
+}catch(e){
+    report.error=e.code||e.name;
+    process.exitCode=1;
+}finally{
+    await Promise.allSettled([db.end(),owner.end()]);
+    console.log(JSON.stringify(report,null,2));
+}

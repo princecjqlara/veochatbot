@@ -1,25 +1,96 @@
 # Database storage protection
 
+## Two live databases
+
+Migration `202612150029` adds growth tracking to Core. Database 2 uses
+`database/conversation-shards/storage.sql` for a service-only size measurement
+and checks before and after optional history inserts and profile writes. These
+writes stop at 350,000,000 bytes. Existing reads and essential work have separate
+paths. Database allocation can still grow through essential writes, aborted
+transactions, indexes, logs or other tenants of the disk.
+
+The five-minute Core job records one allocation sample per hour. The health
+route also requests Database 2 size and data disk space when the server has
+`VEO_SHARD_02_READS=true` and the verified owner connection. Each database has
+192 hourly slots. The estimate uses the highest daily rate measured over about
+6 hours, 24 hours and 7 days, with a floor of 28,687,258 bytes per active day.
+That floor is the historical 90th percentile from 31 retained active days before
+the move. Each database is tested separately. A missing observation remains
+unknown. A quiet period during a deployment pause cannot lower the floor.
+
+The owner view warns if seven days at that rate would reach 400 MB. To reserve
+three full busy days for essential work, historical imports pause if either
+database would reach 400 MB within three days or already uses 350 MB. They also
+pause when Database 2 measurements are missing, over three minutes old, or
+show at most 512 MiB or 30% free disk. Existing Core disk and resource checks
+still apply. These checks do not authorize a deployment or enable any worker.
+
+With the trusted CA configured as below, use these commands from the project.
+
+- `node --env-file=.env.local scripts/refresh-storage-health.mjs` records one
+  bounded measurement of both hosts without starting the application. A failed
+  measurement records the failure. Exit 1 means monitoring or upkeep failed.
+  Exit 2 means the measurement succeeded and capacity needs attention.
+- `node --env-file=.env.local scripts/veo-shard-capacity.mjs` independently
+  reads both databases, checks directory counts, and reports the scheduled
+  checkpoint separately. Exit 2 signals an outstanding check or capacity risk.
+  Use this heavier inventory on demand.
+- `node --env-file=.env.local --env-file=.env.shard03.local scripts/veo-shard-capacity.mjs --include-standby`
+  adds a separate read-only sample of Database 3, including allocation and free
+  disk. It requires standby reads to remain disabled. The scenario reserves
+  seven days at the stress floor on the standby and uses the current stress
+  estimates on the active pair. It compares the required reductions on Core
+  and Database 2 with space left on the standby. The estimate assumes equal
+  bytes freed and allocated. Index growth, compression, and space retained
+  after deletion can change the outcome. Measure each host after any pilot.
+  This command neither schedules monitoring nor authorizes transfers.
+- `node --env-file=.env.local scripts/veo-capacity-report.mjs --archive-window`
+  shows the earliest time another whole archive pair can fit the daily allowance.
+
+During a deployment pause only the Core database job runs automatically.
+Database 2 enforces its local write limit even when the application is offline.
+Paired monitoring and automatic archiving require the updated application and
+its scheduler. Check the latest timestamp and capacity before restarting traffic.
+If seven days do not fit, reduce net growth or add capacity. Do not assume a
+successful archive immediately releases allocated PostgreSQL space.
+
 The earlier PostgreSQL incident included disk exhaustion during WAL startup.
 Database size alone cannot measure that risk: WAL and other files also occupy
 the data disk. The new project's baseline was about 89 MB of database data with
 1.66 GB available on its 2.08 GB data disk. These are time-specific readings.
 
-Migration `202611100001` adds an independent database cron job every five minutes.
-It strips payloads from at most 500 completed webhook events older than seven
-days, preserves duplicate-protection keys, and removes job execution logs older
-than seven days. Queued/processing events, contacts, tags, knowledge, source
+Migration `202611100001` defines an independent five-minute database job.
+The job only runs when enabled. Migration `202612030002` retired payload clearing.
+Migration `202612150002` removed its obsolete index. The archive worker preserves
+completed event payloads in two verified copies and retains replay keys. Age alone
+does not remove an event. Database maintenance can retire cron execution records
+older than seven days. Queued/processing events, contacts, tags, knowledge, source
 facts, sales, payments and financial history are retained. A shared advisory
 lock prevents overlapping retention batches. Cleanup is independent of Vercel,
 planning, Facebook and AI. Autovacuum thresholds are lowered for the event inbox
 and contacts so dead tuple space can be reused sooner. No blocking VACUUM FULL,
 database reset or replication-slot deletion is performed.
 
-A Vercel cron separately checks Supabase's authenticated Metrics API every
-minute. It reads `/data` available bytes (including filesystem reservations),
+When enabled, the VEO scheduler calls the database health route every minute.
+It reads Supabase Metrics API `/data` available bytes (including filesystem reservations),
 disk capacity and WAL size, and saves only one private health checkpoint. Missing
 or failed metrics remain unknown/stale; database size never substitutes for disk
-space. The checkpoint does not accumulate a new history row each time.
+space. The checkpoint does not accumulate a new history row each time. The
+combined RPC returns the scheduler snapshot in the same request. The owner
+dashboard polls every three minutes and supports a manual refresh.
+
+## On-demand capacity review
+
+Use a trusted Supabase CA bundle as described in [database verification](restored-database-verification.md).
+With NODE_EXTRA_CA_CERTS set, run `node --env-file=.env.local scripts/veo-capacity-report.mjs`.
+The report reads PostgreSQL in a read-only transaction and takes one host metrics
+sample. Use `--detail` for occasional age and eligibility checks, which scan the
+inbox and calendar tables. Avoid scheduling the detailed scan.
+
+Check [Supabase Usage](https://supabase.com/dashboard/org/_/usage) separately for
+organization-level billing. PostgreSQL WAL, database cron history, application
+audit records and Supabase Logs Ingest are different measurements. Removing
+database records does not reverse logs already ingested.
 
 The owner sees storage details in Collection health and a dashboard notice when
 attention is needed. Other workers cannot read infrastructure measurements.
@@ -36,10 +107,9 @@ collection, contacts, tags, reads and financial actions are not gated by this
 optional-work check. Provider incidents and unlimited essential-data growth
 remain possible; finite storage cannot guarantee perpetual availability.
 
-Independent cleanup runs in PostgreSQL; physical-space monitoring runs in Vercel.
-Both jobs must remain enabled. Monitor the owner notice and scheduler failures;
-review retained business-data growth before reaching the app budget. This
-release changes neither the account plan nor the single-database configuration.
+Independent cleanup runs in PostgreSQL. During normal operation the application
+scheduler monitors physical space. Monitor both jobs and the owner notice.
+Review retained business data growth before reaching the app budget.
 
 Migration `202611200001` removes three redundant ordinary indexes. Contact
 inquiry searches retain `idx_contacts_calendar_inquiry`, which has the same
@@ -78,3 +148,86 @@ drain, receipt submission and interactive staff sync retain their current timing
 References: [Supabase database and disk size](https://supabase.com/docs/guides/platform/database-size),
 [Metrics API](https://supabase.com/docs/guides/observability/metrics),
 [Cron](https://supabase.com/docs/guides/cron).
+
+## Draft retention and archive verification
+
+Migration 202612150003 caps new unsubmitted deal evidence at 48 hours.
+Submission locks each photo, rejects expired or deleted evidence and restores
+the original upload deadline in the submission transaction. This preserves the
+existing seven-day maximum from upload. Receipts, previous drafts and earlier
+submitted photos keep their existing deadlines. Delivery and supervisor removal
+can still retire evidence sooner. Expiry blocks submission immediately. The
+photo worker removes expired objects in batches when scheduling is enabled.
+
+Run `node --env-file=.env.local scripts/verify-veo-archive-copies.mjs` with the
+trusted CA bundle configured above to verify both private copies of committed
+archives. This reads every selected object and uses Storage requests and egress.
+An optional integer argument selects archive numbers strictly above that number.
+The report compares file sizes, compressed and raw checksums, Page and completion
+state, record order and exact replay keys. It rechecks the manifest and object
+versions at the end. A restored bucket can have new version identifiers. The
+report counts these pairs separately and preserves historical receipts.
+
+Keep large backfills off while capacity is constrained. The current worker selects
+completed events over seven days old, with or without payloads, subject to
+Page ownership, serialized size, lease, error and export checks. It also checks
+for unfinished exports. Moving these rows preserves the replay index and can
+increase allocated database bytes initially. Check actual post-run measurements
+before increasing the batch count.
+
+## Retired bulk messaging
+
+The detailed report includes campaign relation sizes, active campaigns,
+delivery failures and recipient status. It checks for outbound records using
+the same Page, campaign and contact. A missing event cannot establish that a
+message was never delivered. Never replay a processing row based on age.
+The protected counts cover chatbot, team, salary, quota and business tables.
+
+Migration 202612150004 retires five scheduling indexes only. It stops if a
+campaign or a recipient is still scheduled, or a same-named index has changed
+purpose. It preserves the contact index, historical reads and all rows.
+Advertising attribution has separate campaign identifiers. Do not remove
+ad-source data as part of outbound messaging retirement.
+
+## Webhook and calendar planning
+
+Run `node --env-file=.env.local scripts/veo-capacity-report.mjs --archive-plan`
+with the trusted CA configured above. This is an on-demand read-only scan in one
+repeatable-read snapshot. It aggregates physical block ranges to limit the time
+spent in each statement. It serializes rows inside PostgreSQL to check the archive
+size bound. Do not run it as a health probe or schedule it. Treat any incomplete
+result as unusable. Row bytes, serialized bytes, table allocation and recoverable
+disk space are separate measurements.
+
+The local production scheduler calls /api/cron/event-archives at minute 17
+of each UTC hour. The new deployment accepts VEO_AUTOMATIC_EVENT_ARCHIVE=true
+as an event-only server opt-in. Leave the two legacy server switches unset for
+this mode. Setting either VEO_HISTORY_TRANSFERS_ENABLED or VEO_EVENT_ARCHIVE_ENABLED
+to false stops the scheduled transfer. Older configurations with both set to
+true still work. The event-only flag does not enable browser or calendar transfers.
+Keep a single scheduler. The normal Windows runner must be active and online.
+A paused deployment or disabled scheduler has no automatic transfers.
+
+Only completed events received more than seven days ago with known tenancy,
+no lease and no error are eligible. The worker requires fresh database and
+resource readings, optional work allowed and a database under 400 MB.
+Migration 202612150010 checks the reporting hook, coverage for every committed
+manifest, private buckets and active exports. Migration 202612150029 admits
+one to four batches, reserving two 256 KiB copies for each and rechecking at
+staging. A staged retry reserves only the missing copies on the disk and
+retains its full daily allowance until 24 hours after commit. The object ceiling
+is 650,000,000 bytes. Recent and staged archive pairs have a rolling 24-hour
+allowance of 6,000,000 compressed bytes including the reservation. Unknown
+object sizes stop work. These internal limits cannot measure organization
+billing, egress, logs or third-party usage. Keep checking those separately.
+
+The database lease, full record comparison and verification of both private
+copies precede each commit. New commits project report fields in the same
+transaction. A retry resumes a staged batch. Pending work, staff handoffs,
+payroll, financial records and the calendar stay online. Moving records
+can create reusable database pages while allocated bytes increase. Measure
+the actual database and stop if it cannot sustain incoming activity.
+
+New workspace exports use the live inbox and verified reporting history.
+Already cleared text cannot be recovered. Raw owner archive reads stay
+owner-scoped. Keep calendar transfers disabled pending separate verification.

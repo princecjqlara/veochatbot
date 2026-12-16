@@ -24,6 +24,7 @@ export async function GET(
             .eq('page_id', pageId)
             .eq('schedule_type', 'manual_human_agent')
             .eq('status', 'ready_manual')
+            .gt('anchor_inbound_at', new Date(Date.now() - HUMAN_AGENT_REPLY_WINDOW_MS + 60_000).toISOString())
             .order('due_at', { ascending: true })
             .limit(100);
         if (error) throw error;
@@ -35,7 +36,7 @@ export async function GET(
             const lastInboundTime = lastInboundAt ? Date.parse(lastInboundAt) : NaN;
             const anchorTime = Date.parse(row.anchor_inbound_at);
             if (!contact || !Number.isFinite(lastInboundTime) || !Number.isFinite(anchorTime)) return [];
-            if (lastInboundTime > anchorTime || now - lastInboundTime >= HUMAN_AGENT_REPLY_WINDOW_MS - 60_000) return [];
+            if (lastInboundTime !== anchorTime || lastInboundTime > now || now - lastInboundTime >= HUMAN_AGENT_REPLY_WINDOW_MS - 60_000) return [];
             return [{
                 id: row.id,
                 due_at: row.due_at,

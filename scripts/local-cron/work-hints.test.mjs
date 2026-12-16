@@ -27,6 +27,6 @@ it('leaves an empty job unclaimed and discovers newly ready work on the next hea
 it('restores normal polling after a health failure without trusting another handler to suppress work',async()=>{
  const state={jobs:{},workHints:workHints(snapshot({'/api/cron/incentives':false}),at)};
  const manifest={kind:'veo-local-cron-jobs-v1',timezone:'UTC',jobs:[{path:'/api/cron/database-health',schedule:'* * * * *',timeoutSeconds:35}]};
- const runner=createEngine({manifest,state,clock:()=>new Date(at),persist:async()=>{},invoke:async()=>responseResult(503,{ok:false},null,at)});
+ const runner=createEngine({manifest,state,clock:()=>new Date(at),persist:async()=>{},invoke:async()=>responseResult(503,{ok:false,...snapshot({'/api/cron/chatbot':false})},null,at)});
  await runner.tick();await runner.drain();expect(state.workHints).toBeUndefined();
 });

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { resolveDemographicHistory } from './veo-routed-reporting';
 import { getSupabaseAdmin } from './supabase';
 import { DEFAULT_CHATBOT_MODEL } from './chatbot';
 import { demographicFields, groundDemographics, type DemographicMessage } from './veo-demographics';
@@ -31,7 +32,9 @@ export async function processVeoDemographics(limit = 2) {
         try {
             const sources = await db.rpc('veo_demographic_sources', { p_contact: job.contact_id, p_claim: job.claim_token });
             if (sources.error || !sources.data || !Array.isArray(sources.data.messages)) throw Error('Saved demographic sources are unavailable');
-            const messages = sources.data.messages.filter((m: any) => m.sender === 'customer' && typeof m.text === 'string' && Number.isFinite(Date.parse(m.at)));
+            const restored = await resolveDemographicHistory(sources.data,() => db.rpc('veo_demographic_sources',
+                { p_contact:job.contact_id,p_claim:job.claim_token }));
+            const messages: DemographicMessage[] = restored.filter((m: any) => m.sender === 'customer' && typeof m.text === 'string' && Number.isFinite(Date.parse(m.at))) as DemographicMessage[];
             const definitions = profileFieldDefinitions(sources.data.chatbot_fields, sources.data.requested_fields);
             hash = 'profile-v2:' + createHash('sha256').update(JSON.stringify({ version: 2, messages, definitions })).digest('hex');
             if (hash !== job.source_hash) fields = await extractDemographics(messages, definitions);

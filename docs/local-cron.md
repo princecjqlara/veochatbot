@@ -1,6 +1,8 @@
 # Local cron instead of Vercel cron
 
-`vercel.json` has an empty `crons` array. The 14 existing schedule expressions now live in `scripts/local-cron/jobs.json`, in UTC. This removes the recurring Vercel Cron configuration that caused the Hobby deployment rejection. The API routes and their existing `CRON_SECRET` authorization remain in place.
+`vercel.json` has an empty `crons` array. The 16 schedule expressions live in `scripts/local-cron/jobs.json`, in UTC. The external runner uses `CRON_SECRET` and waits five seconds past each handler's declared runtime. The runner reads its installed copy at startup. Verify that the matching coordinator is deployed before enabling the runner.
+
+The export worker runs at minutes 08, 18, 28, 38, 48 and 58. It removes expired export files and advances queued exports even when the dashboard is closed. Archive cleanup runs separately at minute 47. Use `npm run cron:configure -- --disable` to stage a new manifest without starting the scheduler.
 
 The event-archive schedule is optional because its archive feature is deployed separately. If that endpoint is unavailable, its failure is recorded and backed off; the other jobs keep their own run state.
 

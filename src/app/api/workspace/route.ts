@@ -7,6 +7,7 @@ import { jaucianRead, verifyWorkerMapping } from '@/lib/veo-jaucian';
 import { readVeoRpc } from '@/lib/veo-report-read';
 import { loadVeoAccountDirectory } from '@/lib/veo-account-directory';
 import { isSupabaseUnavailable } from '@/lib/supabase-errors';
+import { customerFinancials } from '@/lib/veo-customer-shards.mjs';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
@@ -36,14 +37,16 @@ export async function GET(request: NextRequest) {
             const profile = await db.rpc('veo_profile_detail_access', { p_actor: scope.user_id, p_contact: contactId });
             if (profile.error || !Array.isArray(profile.data?.branch_worker_ids)) throw Object.assign(new Error('Contact financial history unavailable'), { status: profile.error?.code === '42501' ? 403 : 503 });
             const workers = profile.data.branch_worker_ids;
+            const routed = process.env.VEO_CUSTOMER_SHARDS_ENABLED === 'true'
+                ? await customerFinancials(db,scope,contact.data,workers,request.signal) : null;
             const [details, orders, legacy, closedDeals] = await Promise.all([
                 db.from('veo_contact_details').select('*').eq('contact_id', contactId).maybeSingle(),
-                db.from('veo_order_facts').select('*').eq('contact_id', contactId).in('seller_id', workers),
+                routed ? {data:routed.orders,error:null} : db.from('veo_order_facts').select('*').eq('contact_id', contactId).in('seller_id', workers),
                 db.rpc('get_contact_finance_records', { p_page_id: contact.data.page_id, p_contact_id: contactId }),
-                db.from('veo_closed_deals').select('id,order_id,amount_minor,currency,occurred_at,verified_payment_id,seller_id').eq('contact_id', contactId).is('voided_at', null).in('seller_id', workers)
+                routed ? {data:routed.closedDeals,error:null} : db.from('veo_closed_deals').select('id,order_id,amount_minor,currency,occurred_at,verified_payment_id,seller_id').eq('contact_id', contactId).is('voided_at', null).in('seller_id', workers)
             ]);
             if (details.error || orders.error || legacy.error || closedDeals.error) throw Object.assign(new Error('Contact financial history unavailable'), { status: 503 });
-            const payments = orders.data?.length ? await db.from('veo_payments').select('*').in('order_id', orders.data.map(o => o.id)).order('occurred_at') : { data: [], error: null };
+            const payments = routed ? {data:routed.payments,error:null} : orders.data?.length ? await db.from('veo_payments').select('*').in('order_id', orders.data.map(o => o.id)).order('occurred_at') : { data: [], error: null };
             if (payments.error) throw Object.assign(new Error('Payment history unavailable'), { status: 503 });
             const sellerIds = [...new Set((orders.data || []).map(o => o.seller_id))];
             const sellers = sellerIds.length ? await db.from('users').select('id,name').in('id', sellerIds) : { data: [], error: null };

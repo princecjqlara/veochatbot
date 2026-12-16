@@ -32,7 +32,9 @@ afterAll(async () => { await db?.close(); });
 it('keeps the covering inquiry index and identical ordered rows after consolidating redundant indexes', async () => {
     await db.exec('BEGIN');
     try {
-        await db.exec('CREATE INDEX idx_contacts_conversion_first ON contacts(page_id,first_interaction_at,id)');
+        // Recreate the exact unfiltered precondition for the historical consolidation.
+        await db.exec('DROP INDEX idx_contacts_calendar_inquiry; CREATE INDEX idx_contacts_calendar_inquiry ON contacts(page_id,first_interaction_at,id) INCLUDE(pipeline_stage); CREATE INDEX idx_contacts_conversion_first ON contacts(page_id,first_interaction_at,id)');
+
         const sql = 'SELECT id,first_interaction_at,pipeline_stage FROM contacts WHERE page_id=$1 ORDER BY first_interaction_at,id';
         const before = (await db.query(sql, [page])).rows;
         const migration = schemaMigrationPlan().find(m => m.name === '202611200001_veo_storage_index_consolidation.sql')!;
@@ -340,13 +342,27 @@ it('preserves completed payloads until verified archival and keeps business reco
     expect((await db.query<any>('SELECT (SELECT count(*) FROM contacts)::int contacts,(SELECT count(*) FROM tags)::int tags,(SELECT count(*) FROM veo_orders)::int orders,(SELECT count(*) FROM veo_payments)::int payments')).rows[0]).toEqual(before);
     expect((await db.query<any>("SELECT count(*)::int n FROM cron.job WHERE jobname='veo-storage-protection'")).rows[0].n).toBe(1);
 });
-it('retains the compact index and preserves every tied-timestamp event without a verified archive', async () => {
+it('keeps the combined checkpoint private and records metrics even if an optional probe fails', async () => {
     await db.exec('BEGIN');
     try {
-        const index = (await db.query<any>("SELECT pg_get_indexdef(indexrelid) definition,indnkeyatts keys FROM pg_index WHERE indexrelid='public.veo_event_retention_due'::regclass")).rows[0];
-        expect(index.keys).toBe(1);
-        expect(index.definition).toContain('(received_at)');
-        expect(index.definition).not.toContain('(received_at, event_key)');
+        const grant = (await db.query<any>(`SELECT has_function_privilege('service_role','public.veo_record_scheduler_health(jsonb)','EXECUTE') allowed,
+            has_function_privilege('anon','public.veo_record_scheduler_health(jsonb)','EXECUTE') OR
+            has_function_privilege('authenticated','public.veo_record_scheduler_health(jsonb)','EXECUTE') exposed`)).rows[0];
+        expect(grant).toEqual({allowed: true, exposed: false});
+        const record = async () => (await db.query<any>(`SELECT public.veo_record_scheduler_health('{"available":false}'::jsonb) AS result`)).rows[0].result;
+        expect((await record()).snapshot.work.version).toBe(1);
+        await db.exec(`UPDATE app_private.veo_storage_state SET metrics_checked_at=NULL;
+            CREATE OR REPLACE FUNCTION public.veo_scheduler_health_snapshot() RETURNS jsonb LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION 'unavailable'; END $$;`);
+        expect((await record()).snapshot).toBeNull();
+        expect((await db.query<any>('SELECT metrics_checked_at IS NOT NULL AS saved FROM app_private.veo_storage_state')).rows[0].saved).toBe(true);
+    } finally { await db.exec('ROLLBACK'); }
+});
+it('retires the old payload index while preserving every tied-timestamp event without a verified archive', async () => {
+    await db.exec('BEGIN');
+    try {
+        expect((await db.query<any>("SELECT to_regclass('public.veo_event_retention_due') AS old")).rows[0].old).toBeNull();
+        expect((await db.query<any>("SELECT to_regclass('public.veo_events_conversation_pending') AS live")).rows[0].live).toBeTruthy();
         await db.query("INSERT INTO veo_event_inbox(event_key,page_id,occurred_at,received_at,status,payload) SELECT 'compact-retention:'||lpad(i::text,4,'0'),$1,now()-interval '9 days',now()-interval '9 days','done','{\"retained_until_expiry\":true}' FROM generate_series(1,501) i", [page]);
         const before = (await db.query<any>("SELECT row_to_json(i)::text line FROM veo_event_inbox i WHERE event_key LIKE 'compact-retention:%' ORDER BY event_key")).rows;
         const result = (await db.query<any>('SELECT veo_storage_maintenance() r')).rows[0].r;

@@ -206,11 +206,15 @@ export async function saveChatbotContactState(
     }
 ): Promise<void> {
     const now = input.now || new Date();
-    const startedAt = input.existingState?.started_at || now.toISOString();
+    // A historical stop can arrive long after the first conversation window.
+    // Keep the original event clock without creating an expiry before the row starts.
+    const inboundTime = Date.parse(input.inboundAt || '');
+    const startedAt = input.existingState?.started_at ||
+        (input.stopReason && inboundTime < now.getTime() ? new Date(inboundTime).toISOString() : now.toISOString());
     const activityAnchor = input.inboundAt || startedAt;
     const activityAnchorTime = new Date(activityAnchor).getTime();
     const expiresAt = Number.isFinite(activityAnchorTime)
-        ? new Date(activityAnchorTime + CHATBOT_CONVERSATION_WINDOW_MS).toISOString()
+        ? new Date(Math.max(Date.parse(startedAt), activityAnchorTime + CHATBOT_CONVERSATION_WINDOW_MS)).toISOString()
         : new Date(now.getTime() + CHATBOT_CONVERSATION_WINDOW_MS).toISOString();
     // Updating details must not implicitly restart a stopped conversation.
     const stopReason = input.stopReason || (

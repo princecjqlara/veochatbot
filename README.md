@@ -1,12 +1,20 @@
 # VeoBot - Facebook Page Management
 
-A Next.js application for managing Facebook Page contacts, tags, messaging campaigns, and an AI-powered Messenger chatbot.
+VEO collects Facebook Page inquiries, tracks sales and verified payments, and helps staff follow up with individual customers.
 
 For the isolated Windows PostgreSQL/PostgREST pilot, see [Local laptop pilot](docs/local-laptop-pilot.md). It uses separate local services and does not switch the production backend.
 
 For keeping the same Vercel address while moving the backend onto a laptop, see [Laptop production preparation](docs/laptop-production.md). The protected gateway, routing package and local scheduler are prepared separately from the sample pilot; migration is still gated by the readiness report.
 
 Recurring jobs use [local Windows cron](docs/local-cron.md), with their timings in `scripts/local-cron/jobs.json`. `vercel.json` registers no Vercel schedules. Check the laptop runner with `npm run cron:status`.
+
+## Full application release checks
+
+The hosted [database verification guide](docs/restored-database-verification.md) covers the paused workspace, receipt provenance and the checks to run before resuming jobs.
+
+Use Node 22 and `npm ci` from this directory. Run `npm run check:release` to compare route files, job paths and literal database calls with the local migration plan. A match establishes that the source contains a definition. Use a separate staging database to verify installed signatures, permissions and runtime behavior.
+
+Run `npm run lint`, `npm run test:node` and `npm test -- --pool=forks --maxWorkers=1 --minWorkers=1 --testTimeout=30000 --hookTimeout=120000` for the wider suite. The full Vercel build runs the focused regression gate, type checks, production build and a comparison of all API routes with the generated manifest. The frontend-only laptop package has its own build and routes APIs to an external origin.
 
 The chatbot includes a per-Page RAG knowledge base for grounding replies in business information and uploaded photos/videos.
 
@@ -16,15 +24,15 @@ The chatbot includes a per-Page RAG knowledge base for grounding replies in busi
 
 - 🔐 Facebook OAuth authentication
 - 📱 Connect and manage multiple Facebook Pages
-- 👥 Contact management with bulk operations
+- Contact history, tagging and collection health
 - 🏷️ Tag management for organizing contacts
-- 📨 Campaign creation and bulk messaging
+- Individual replies from the 7-day follow-up queue
 - 🔄 Automatic contact synchronization via webhooks
 - 📊 Dashboard with statistics and insights
 
 ## Tech Stack
 
-- **Framework:** Next.js 14.1.0 (App Router)
+- **Framework:** Next.js 15.5.29 (App Router)
 - **Authentication:** NextAuth.js
 - **Database:** Supabase
 - **Styling:** Tailwind CSS
@@ -34,8 +42,8 @@ The chatbot includes a per-Page RAG knowledge base for grounding replies in busi
 
 ### Prerequisites
 
-- Node.js 18+ 
-- npm or yarn
+- Node.js 22
+- npm
 - Supabase account
 - Facebook App credentials
 
@@ -49,7 +57,7 @@ cd veochatbot
 
 2. Install dependencies:
 ```bash
-npm install
+npm ci
 ```
 
 3. Set up environment variables:
@@ -128,7 +136,7 @@ Apply `supabase/migrations/202609210005_chatbot_media_rag.sql` next to add page-
 Apply `supabase/migrations/202609210006_chatbot_natural_bubbles.sql` and `202609210007_chatbot_rules_and_detail_target.sql` to enable automatic bubble counts, percentage-based detail targets, and per-Page allowed/prohibited behavior rules.
 Apply `supabase/migrations/202609210008_chatbot_follow_up_scheduler.sql` to add durable first-day and best-time follow-up jobs, optional follow-up media, and day 2–7 utility-template settings.
 Apply `supabase/migrations/202609210009_chatbot_human_agent_drafts.sql` next, then `202609210010_chatbot_ai_follow_up_content.sql` to add per-Page AI follow-up instructions and RAG-selected media on individual follow-up jobs.
-Apply `supabase/migrations/202609220001_chatbot_direct_human_agent_follow_ups.sql` last to send day 2–7 follow-ups directly through HUMAN_AGENT and convert queued drafts into pending automatic sends.
+Keep migration 202609220001 in historical order. The current worker treats pending legacy human-agent jobs as staff drafts.
 Apply `supabase/migrations/202609230001_chatbot_drive_folders.sql` to add Page-scoped Google Drive media folders that the chatbot can retrieve and share using personalized Messenger buttons.
 Apply `supabase/migrations/202609240001_chatbot_drive_files.sql` and `202609240002_disable_drive_folder_fallback.sql` to index individual Drive images/videos and prevent the bot from sending an entire folder as a fallback.
 Apply `supabase/migrations/202609240003_chatbot_media_source_paths.sql` to preserve uploaded folder/file paths for AI retrieval.
@@ -137,14 +145,11 @@ Apply `supabase/migrations/202609250001_chatbot_live_trial.sql` to enable a safe
 Apply `supabase/migrations/202609280001_chatbot_interruption_log.sql` to audit which VeoBot team member manually messaged a contact while the chatbot was still collecting details.
 High-volume installations can then run `database/migration_compact_contact_interactions.sql` and its finalize migration to replace unbounded raw interaction events with compatible hourly counters.
 
-For large campaigns, deploy the compact delivery queue in this exact order:
+### Messaging and business records
 
-1. Run `database/migration_compact_campaign_delivery_prepare.sql`. It is additive and safe with the older sender.
-2. Deploy the application code that uses atomic recipient claims and batch completion RPCs.
-3. Confirm the new deployment is healthy, then run `database/migration_compact_campaign_delivery_finalize.sql` once. The finalizer preserves campaign totals and failures, removes completed one-time queue rows, and replaces the random recipient UUID with the `(campaign_id, contact_id)` primary key.
-4. Run `database/migration_campaign_delivery_timeout_fix.sql` to make immediate claims and progress checks constant-time for fully materialized one-time campaigns.
+The seven-day window governs individual Messenger replies. It does not expire customer records, inquiry attribution, calendar totals, payment history, salaries, orders or audit trails. Business Insights reports recorded amounts and outstanding balances. Cash collected, contracted sales and net profit are distinct measures. Reconcile advertising, payroll and other costs before calculating profit.
 
-Do not run the finalizer before step 2. Older senders calculate progress from terminal queue rows that the finalizer intentionally removes.
+Campaign creation, mass delivery and recurring campaign senders are retired. Old bookmarks open individual follow-ups. The read-only history and cancellation endpoints remain available. Legacy campaign data stays in place. No historical campaign is resumed by the follow-up worker.
 
 6. Run the development server:
 ```bash
@@ -198,13 +203,12 @@ The **AI Chatbot** page also supports a controlled lead-qualification flow:
 - Add explicit **Bot should** and **Bot should not** rules for tone, allowed actions, prohibited claims, discount limits, and handoff behavior.
 - Enable natural message bubbles to let VeoBot choose however many short Messenger messages the reply naturally needs, with no fixed bubble-count cap.
 - Choose automatic stop rules for completed details, opt-out requests, purchase refusals, Meta Qualified / Not Qualified / Converted stages, and Messenger order creation.
-- Enable automated no-reply follow-ups and configure aggressive first-day delays such as 10, 60, 240, 720, and 1,380 minutes. These sends use Messenger's standard `RESPONSE` window and are cancelled when the customer replies or the conversation stops.
-- Configure days 2–7 at the contact's learned best hour (or noon Philippine time when there is not enough history). VeoBot sends the AI-personalized message directly through the Messenger Human Agent flow.
+- Automated follow-ups require a customer message less than 24 hours old. A one-minute margin allows for delivery. Page activity never extends the deadline.
+- Days 2 through 7 can produce staff drafts. Review the latest customer inquiry, edit the reply and send individually only for unresolved support. The Human Agent tag requires appropriate Meta access. Do not use it for promotional messages.
 - Use **AI follow-up instructions** to describe how every follow-up should be written and when the AI should include retrieved media, such as previous work, product photos, testimonials, or promotional videos. Each job is generated from that contact's own conversation and Page-scoped RAG context.
 - Select an uploaded photo or video to attach to the first eligible first-day follow-up.
-- Bot state uses a rolling seven-day activity window from the customer's latest message. First-day follow-ups use `RESPONSE`; day 2–7 follow-ups are sent automatically with `HUMAN_AGENT` and are cancelled before the seven-day boundary.
-
-Meta stage and order stops are detected by the existing messaging auto-tag cron worker. Keep `/api/cron/follow-up-automations` scheduled so those conversation-history signals are processed.
+- The reply window ends seven days after the customer's latest message, with a one-minute safety margin. Wait for a new inbound message before resuming. See [Meta Messenger messaging rules](https://developers.facebook.com/docs/messenger-platform/send-messages/).
+- The scheduled chatbot worker checks for handoffs before delivery. Keep background scheduling paused during maintenance.
 
 ## Facebook Setup
 

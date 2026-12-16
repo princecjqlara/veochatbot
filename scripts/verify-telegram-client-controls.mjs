@@ -7,7 +7,7 @@ import { parseEnv } from 'node:util';
 const tenant = JSON.parse(fs.readFileSync('.vercel/workspace-launch-receipt.json', 'utf8')).id;
 const authIndex = process.argv.indexOf('--auth-env');
 const auth = authIndex < 0 ? process.env : parseEnv(fs.readFileSync(process.argv[authIndex + 1], 'utf8'));
-const origin = auth.VEO_JAUCIAN_URL || 'https://jaucianassitant.vercel.app';
+const origin = auth.VEO_JAUCIAN_URL || 'https://veo-jaucian.vercel.app';
 const report = { at: new Date().toISOString(), manualDispatch: false, messagesSent: 0 };
 const db = new pg.Client({ connectionString: process.env.DATABASE_POOLER_URL_5432 || process.env.DATABASE_URL,
  ssl: { rejectUnauthorized: false }, connectionTimeoutMillis: 10000, query_timeout: 20000 });

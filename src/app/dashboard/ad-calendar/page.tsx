@@ -1,5 +1,6 @@
 'use client';
 
+import { invalidateRequests } from '@/lib/request-gate';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { calendarHeat, calendarRange, phtDay, shiftCalendarMonth } from '@/lib/ad-calendar';
 import AdCreativePreview from '@/components/AdCreativePreview';
@@ -132,8 +133,7 @@ function LegacyAdCalendar() {
   if (requestedMonth && /^20\d{2}-(0[1-9]|1[0-2])$/.test(requestedMonth)) { setMonth(requestedMonth); setDay(calendarRange(requestedMonth).days.includes(requestedDay || '') ? requestedDay! : requestedMonth + '-01'); }
   if (query.get('pageId')) setPageId(query.get('pageId')!); if (query.get('adId')) setAdId(query.get('adId')!);
   void fetch('/api/ad-quality/connection', { cache: 'no-store' }).then(response => response.json()).then(setConnection).catch(() => setConnection({ status: 'temporarily_unavailable', accounts: [], message: 'Ad-account access could not be checked.' }));
- // Initial URL filters are read once; subsequent filters stay local to this report.
- // eslint-disable-next-line react-hooks/exhaustive-deps
+ // Read URL filters once. Later changes stay local to this report.
  }, []);
  const queryFor = useCallback(() => new URLSearchParams({ month, day, ...(pageId ? { pageId } : {}), ...(adId ? { adId } : {}) }), [month, day, pageId, adId]);
  const getReport = useCallback(async (signal?: AbortSignal) => {
@@ -146,7 +146,7 @@ function LegacyAdCalendar() {
  const reloadRef = useRef(getReport); reloadRef.current = getReport;
  const issue = useRef(0), refreshing = useRef(false);
  const refresh = useCallback(async (signal?: AbortSignal) => { if (pagesLoading || !hasSelectedPage) return; const current = ++issue.current; refreshing.current = true; setLoading(true); try { const result = await getReport(signal); if (issue.current === current && !signal?.aborted) { setData(result); setError(''); } } catch (e) { if (issue.current === current && !signal?.aborted) setError((e as Error).message); } finally { if (issue.current === current) { refreshing.current = false; setLoading(false); } } }, [getReport, pagesLoading, hasSelectedPage]);
- useEffect(() => { const controller = new AbortController(); void refresh(controller.signal); return () => { controller.abort(); issue.current++; }; }, [refresh]);
+ useEffect(() => { const controller = new AbortController(); void refresh(controller.signal); return () => { controller.abort(); invalidateRequests(issue); }; }, [refresh]);
  useEffect(() => { setData(null); setNotice(''); setImportError(''); setCreativePage(1); setShowPeople(false); setPeopleOffset(0); if (tasks.current.scope !== scope) { tasks.current = { scope, items: [] }; setRemaining(0); } }, [scope]);
  useHourlyReportRefresh(() => { if (!syncing && !refreshing.current) return refresh(); }, true, scope);
  useEffect(() => { setCreativePage(1); setPeopleOffset(0); setPeople(null); setProof(null); proofIssue.current++; }, [day, creativeMode, peopleStatus, scope]);

@@ -124,14 +124,22 @@ describe('local cron execution',()=>{
     it('refuses arbitrary URLs, duplicate paths, or unbounded timeouts',()=>{
         for(const jobs of [[{...manifest.jobs[0],path:'https://evil.test/send'}],[manifest.jobs[0],manifest.jobs[0]],[{...manifest.jobs[0],timeoutSeconds:99999}]])expect(()=>validateJobs({...manifest,jobs})).toThrow();
     });
-    it('preserves all fourteen schedules and removes the Vercel scheduling requirement',async()=>{
+    it('keeps all recurring jobs external and lets each handler finish before the runner times out',async()=>{
         const jobs=validateJobs(JSON.parse(await fs.readFile(path.join(repo,'scripts/local-cron/jobs.json'),'utf8'))),vercel=JSON.parse(await fs.readFile(path.join(repo,'vercel.json'),'utf8'));
-        expect(jobs.jobs).toHaveLength(14);expect(vercel.crons).toEqual([]);
+        expect(jobs.jobs).toHaveLength(16);expect(vercel.crons).toEqual([]);
+        expect(jobs.jobs.find(job=>job.path==='/api/cron/exports')).toMatchObject({schedule:'8-59/10 * * * *',timeoutSeconds:305});
         for(const job of jobs.jobs){
             const file=path.join(repo,'src/app',job.path,'route.ts');
-            try{expect((await fs.stat(file)).isFile()).toBe(true);}catch(error){if(error.code!=='ENOENT'||!job.optional)throw error;}
+            const source = await fs.readFile(file, 'utf8');
+            const duration = Number(source.match(/export const maxDuration\s*=\s*(\d+)/)?.[1]);
+            expect(duration, job.path).toBeGreaterThan(0);
+            expect(job.timeoutSeconds, job.path).toBeGreaterThan(duration);
+            const override = vercel.functions?.['src/app' + job.path + '/route.ts']?.maxDuration;
+            if (override !== undefined) expect(override, job.path).toBe(duration);
         }
         expect(jobs.jobs.find(job=>job.path==='/api/cron/chatbot').schedule).toBe('* * * * *');
+        expect(jobs.jobs.find(job=>job.path==='/api/cron/event-archives')).toMatchObject({schedule:'17 * * * *',optional:true});
+        expect(jobs.jobs.find(job=>job.path==='/api/cron/event-archive-cleanup')).toMatchObject({schedule:'47 * * * *',optional:true});
         expect(jobs.jobs.find(job=>job.path==='/api/cron/inquiry-history').schedule).toBe('3-59/10 * * * *');
     });
 });

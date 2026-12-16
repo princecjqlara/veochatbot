@@ -1,6 +1,11 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { parseStorageMetrics, readStorageMetrics, requireStorageForOptionalWork, requireStorageForReceipt, requireStorageForBulkImport, requireCapacityForMaintenance } from '../veo-storage-health';
 const metrics = 'node_filesystem_size_bytes{mountpoint="/",device="root"} 1000\nnode_filesystem_avail_bytes{device="root",mountpoint="/"} 1\nnode_filesystem_size_bytes{device="data",mountpoint="/data"} 2e9\nnode_filesystem_avail_bytes{mountpoint="/data",device="data"} 1.5e9\npg_wal_size_mb{service_type="postgresql"} 64';
+beforeEach(() => {
+    vi.stubEnv('VEO_LOCAL_BACKEND', 'false');
+    vi.stubEnv('VEO_PAGE_SCOPE_ENFORCED', 'true');
+    vi.stubEnv('VEO_DATABASE_PROJECT_REF', 'mjuluaqrvbnycisnarzi');
+});
 afterEach(() => { vi.unstubAllGlobals();vi.unstubAllEnvs(); });
 it('uses the actual data disk, including reserved space, rather than database size or the OS volume', () => {
     expect(parseStorageMetrics(metrics)).toEqual({ available: true, disk_size_bytes: 2000000000, disk_available_bytes: 1500000000, wal_bytes: 67108864, resource_metrics_available: false });
@@ -18,6 +23,13 @@ it('sends metric credentials only to the configured project and bounds the read'
     const fetcher = vi.fn(async (_url, _init) => new Response(metrics));vi.stubGlobal('fetch', fetcher);
     expect((await readStorageMetrics()).available).toBe(true);
     const [url, init] = fetcher.mock.calls[0];expect(url.hostname).toBe('mjuluaqrvbnycisnarzi.supabase.co');expect(url.toString()).not.toContain('private-metric-key');expect(init.signal).toBeInstanceOf(AbortSignal);
+});
+it('rejects a mismatched project before sending metric credentials', async () => {
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL','https://other.supabase.co');
+    vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY','private-metric-key');
+    const fetcher=vi.fn();vi.stubGlobal('fetch',fetcher);
+    await expect(readStorageMetrics()).rejects.toThrow('configured Supabase project');
+    expect(fetcher).not.toHaveBeenCalled();
 });
 it('pauses optional growth on critical, stale, incomplete or unavailable health', async () => {
     for (const result of [{ error: { message: 'offline' } }, { data: {} }, { data: { optional_work_paused: true } }]) await expect(requireStorageForOptionalWork({ rpc: async () => result })).rejects.toMatchObject({ code: 'STORAGE_ATTENTION', status: 503 });
@@ -58,12 +70,28 @@ it('honors low physical disk space even if the data budget status is healthy', a
         metrics_fresh: true, disk_size_bytes: 2000000000, disk_available_bytes: 200000000 } }) })).rejects.toThrow('free disk space');
 });
 it('pauses bulk growth at the warning threshold while preserving upkeep and receipt intake', async () => {
+    vi.stubEnv('VEO_SHARD_02_READS','false');
     const state = { status: 'warning', database_bytes: 350000000, optional_work_paused: false };
     const database = { rpc: async () => ({ data: state }) };
     await expect(requireStorageForBulkImport(database)).rejects.toMatchObject({ code: 'STORAGE_ATTENTION' });
     expect(await requireStorageForOptionalWork(database)).toBe(state);
     expect(await requireStorageForReceipt(database)).toBe(state);
     expect(await requireStorageForBulkImport({ rpc: async () => ({ data: { ...state, database_bytes: 349999999 } }) })).toMatchObject({ database_bytes: 349999999 });
+});
+it('reserves growth headroom for receipts when either database lacks room or telemetry',async()=>{
+    for(const growth of [null,{}, {owner_fresh:false,pause_imports:false},{owner_fresh:true,pause_imports:true}]){
+        const data={status:'healthy',optional_work_paused:false,database_bytes:310000000,growth};
+        const db={rpc:async()=>({data})};
+        await expect(requireStorageForBulkImport(db)).rejects.toMatchObject({code:'STORAGE_ATTENTION'});
+        expect(await requireStorageForReceipt(db)).toBe(data);
+    }
+});
+it('requires a paired checkpoint in a sharded deployment even on a legacy status response',async()=>{
+    vi.stubEnv('VEO_SHARD_02_READS','true');
+    const state={optional_work_paused:false,database_bytes:280000000};
+    const db=(data:object)=>({rpc:async()=>({data})});
+    await expect(requireStorageForBulkImport(db(state))).rejects.toMatchObject({code:'STORAGE_ATTENTION'});
+    expect(await requireStorageForBulkImport(db({...state,growth:{owner_fresh:true,pause_imports:false}}))).toMatchObject(state);
 });
 it('does not start bulk imports with missing or invalid capacity measurements', async () => {
     for (const database_bytes of [undefined, null, -1, 0, 1.5, NaN, Infinity]) {

@@ -1,9 +1,12 @@
 import { beforeAll, afterAll, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
 import { uuid_ossp } from '@electric-sql/pglite/contrib/uuid_ossp';
 import { pg_trgm } from '@electric-sql/pglite/contrib/pg_trgm';
 import { vector } from '@electric-sql/pglite-pgvector';
 import { schemaMigrationPlan } from '../../../scripts/lib/database-migration-safety.mjs';
+import { createLayouts, packKeys, packReports, verifyGroups } from '../../../scripts/lib/veo-archive-layout.mjs';
+import { layouts } from '../../../scripts/lib/veo-calendar-index-trial.mjs';
 import { calendarCutoverSql, calendarRollbackSql, calendarRetireSql, patchCalendarReader } from '../../../scripts/lib/calendar-compaction.mjs';
 
 let db:PGlite;
@@ -35,7 +38,11 @@ beforeAll(async()=>{
   "CREATE FUNCTION cron.unschedule(bigint) RETURNS boolean LANGUAGE sql AS 'DELETE FROM cron.job WHERE jobid=$1 RETURNING true';"
  ].join('\n'));
  const migrations=schemaMigrationPlan();
- for(const migration of migrations.filter(m=>!/^20261202000[67]_/.test(m.name)))
+ // Seed the old table immediately before compaction. Later archive triggers
+ // depend on the compact table and must follow its creation in release order.
+ const prepare=migrations.findIndex(m=>m.name==='202612020006_veo_calendar_compact_prepare.sql');
+ expect(prepare).toBeGreaterThan(0);
+ for(const migration of migrations.slice(0,prepare))
   await db.exec(migration.sql.replace(/CREATE EXTENSION IF NOT EXISTS pg_cron WITH SCHEMA pg_catalog;/g,'-- scheduler stub'));
  await db.query("INSERT INTO users(id,email,name) VALUES($1,'owner@example.com','CJ Lara')",[owner]);
  await db.query("INSERT INTO pages(id,fb_page_id,name,access_token) VALUES($1,'111','VEO','test'),($2,'222','Foreign','test')",[page,foreign]);
@@ -46,7 +53,8 @@ beforeAll(async()=>{
  await db.query("SELECT veo_action($1,'create_account',$2::jsonb)",[owner,JSON.stringify({user_id:worker,parent_id:owner,role:'manager',name:'Worker',email:'worker@example.org',password_hash:'x'.repeat(40),page_ids:[page]})]);
  await db.query("INSERT INTO veo_calendar_messages SELECT $1::uuid,'m_'||rtrim(replace(translate(encode(sha512(convert_to('fixture-'||n,'UTF8')),'base64'),'+/','-_'),E'\\n',''),'='),'2000000000000001',CASE WHEN n%3=0 THEN 'out' ELSE 'in' END,'2026-11-30 10:00:00.123456+00'::timestamptz+n*interval '1 minute',CASE WHEN n%7=0 THEN 'outbound' ELSE 'facebook' END FROM generate_series(1,600)n",[page]);
  await db.exec("SET timezone='UTC';SET datestyle='ISO,YMD'");
- for(const migration of migrations.filter(m=>/^20261202000[67]_/.test(m.name)))await db.exec(migration.sql);
+ for(const migration of migrations.slice(prepare))
+  await db.exec(migration.sql.replace(/CREATE EXTENSION IF NOT EXISTS pg_cron WITH SCHEMA pg_catalog;/g,'-- scheduler stub'));
  await db.exec("CREATE OR REPLACE FUNCTION veo_storage_status() RETURNS jsonb LANGUAGE sql AS $$SELECT '{\"metrics_fresh\":true,\"resource_metrics_fresh\":true,\"resource_pressure\":false,\"optional_work_paused\":false,\"disk_available_bytes\":1500000000,\"resources\":{\"memory_available_bytes\":134217728,\"load_1m\":0.2,\"load_5m\":0.2,\"cpu_count\":2}}'::jsonb$$");
 },180000);
 afterAll(async()=>{await db?.close();});
@@ -122,4 +130,249 @@ it('refuses a mismatched copy and leaves original history available',async()=>is
  await db.exec('ROLLBACK TO mismatch');
  expect(await snapshot()).toEqual(before);
  expect((await rows('SELECT phase FROM app_private.veo_calendar_compact_control'))[0].phase).toBe('verify_source');
+}));
+
+it('preserves full and selected exports, demographic evidence, calendar, staff and earnings after a verified archive',async()=>isolated(async()=>{
+ await ready();await cutover();
+ await db.exec(`CREATE SCHEMA IF NOT EXISTS storage;
+ CREATE TABLE IF NOT EXISTS storage.buckets(id text PRIMARY KEY,public boolean);
+ CREATE TABLE IF NOT EXISTS storage.objects(bucket_id text,name text,version text,metadata jsonb);
+ INSERT INTO storage.buckets VALUES('veo-event-archives',false),('veo-event-archive-backups',false);
+ UPDATE app_private.veo_event_archive_control SET enabled=true,backup_verified_at=now(),backup_reference='test';`);
+ const gate=async()=> (await rows('SELECT public.veo_event_archive_readiness() r'))[0].r;
+ expect(await gate()).toMatchObject({ready:true,storage_bytes:0});
+ expect((await rows("SELECT has_function_privilege('authenticated','public.veo_event_archive_readiness()','EXECUTE') exposed"))[0].exposed).toBe(false);
+ await db.exec("SAVEPOINT limits; UPDATE storage.buckets SET public=true");
+ expect(await gate()).toMatchObject({ready:false,reason:'storage'});
+ await db.exec("ROLLBACK TO limits; INSERT INTO storage.objects VALUES('other','x','v1',jsonb_build_object('size',649000000))");
+ expect(await gate()).toMatchObject({ready:true,max_batches:1});
+ await db.exec("UPDATE storage.objects SET metadata=jsonb_build_object('size',650000000-524288)");
+ expect(await gate()).toMatchObject({ready:true,max_batches:1});
+ await db.exec("UPDATE storage.objects SET metadata=jsonb_build_object('size',650000000-524288+1)");
+ expect(await gate()).toMatchObject({ready:false,reason:'storage'});
+ await db.exec("UPDATE storage.objects SET metadata=null");
+ expect(await gate()).toMatchObject({ready:false,reason:'storage'});
+ await db.exec("ROLLBACK TO limits");
+ const {packCompletedEvents,sha256}=await import('../veo-event-archive-codec.mjs');
+ const customer='2000000000000001';
+ for (const [index,psid] of [customer,'other',customer,'other'].entries()) {
+  const body={entry:[{id:'111',[index===2?'standby':'messaging']:[{sender:{id:psid},recipient:{id:'111'},
+    message:{mid:index===0?'m_YWJj':'msg'+index,text:'City: Manila '+index,attachments:[{payload:{url:'private-url'}}]}}]}]};
+  await db.query(`INSERT INTO veo_event_inbox(event_key,page_id,occurred_at,received_at,payload,status)
+   VALUES($1,$2,now()-interval '9 days'+$3::int*interval '1 microsecond',now()-interval '8 days',$4,'done')`,
+   [index===0?'111:messaging:m_YWJj':'key'+index,page,index%2,JSON.stringify(body)]);
+ }
+ await db.query(`INSERT INTO veo_orders(id,request_id,tenant_id,team_id,page_id,contact_id,seller_id,description,total_minor,currency,created_by,created_at)
+ SELECT $1,$2,tenant_id,id,$3,$4,$5,'Order',10000,'PHP',$6,now()-interval '9 days' FROM veo_teams WHERE manager_id=$5 LIMIT 1`,
+ [id(511),id(512),page,contact,worker,owner]);
+ await db.query(`INSERT INTO veo_payments(request_id,order_id,kind,amount_minor,reference,occurred_at,verified_by)
+ VALUES($1,$2,'full',10000,'TEST',now()-interval '8 days',$3)`,[id(513),id(511),owner]);
+ // Make the profile exercise actual ownership, an attributed reply and a
+ // second conversation day with a Page response only.
+ await db.query(`INSERT INTO veo_client_claims(contact_id,tenant_id,page_id,user_id,claimed_at)
+   SELECT $1,veo_tenant_id,id,$2,now()-interval '12 days' FROM pages WHERE id=$3`,[contact,worker,page]);
+ await db.query(`INSERT INTO veo_calendar_messages VALUES
+   ($1,'in-owned',$2,'in',now()-interval '10 days','facebook'),
+   ($1,'in-page',$2,'in',now()-interval '8 days','facebook'),
+   ($1,'page-reply',$2,'out',now()-interval '8 days'+interval '1 minute','facebook')`,[page,customer]);
+ await db.query(`INSERT INTO outbound_message_events(page_id,contact_id,message_id,source_type,actor_user_id,sent_at)
+   VALUES($1,$2,'worker-reply','manual',$3,now()-interval '10 days'+interval '1 minute')`,[page,contact,worker]);
+ await db.query("SELECT veo_demographic_action($1,$2,'refresh')",[owner,contact]);
+ const claim=(await rows('SELECT * FROM veo_demographic_claim(1)'))[0];
+ const business=async()=>rows(`SELECT veo_salary($1,veo_today()-8) salary,
+  veo_finance_days($2,veo_today()-10,veo_today()-7,$3,$1) finance,
+  veo_employee_profile($2,$1,veo_today()-10,veo_today()-7,$3)-'as_of'-'scope' employee,
+  veo_calendar_inputs($2,veo_today()-10,veo_today()-7,veo_today()-10,$3)-'scope'-'as_of' calendar,
+  veo_demographic_sources($4,$5) evidence`,[worker,owner,page,contact,claim.claim_token]);
+ const exportBatch=async(scope:string)=>{
+  await db.query(`INSERT INTO conversation_export_jobs(id,created_by,page_id,scope,status,contact_ids,filename,storage_prefix,claim_token)
+   VALUES($1,$2,$3,$4,'running',$5,'test.csv','test',$6)`,[id(30),owner,page,scope,JSON.stringify([contact]),id(31)]);
+  const fetch=async()=> (await rows('SELECT veo_export_history($1,$2) r',[id(30),id(31)]))[0].r;
+  const batch=await fetch();expect(await fetch()).toEqual(batch);
+  await db.query('DELETE FROM conversation_export_jobs WHERE id=$1',[id(30)]);
+  return batch;
+ };
+ const before=await business(),all=await exportBatch('all'),selected=await exportBatch('selected');
+ expect(before[0].evidence.messages).toHaveLength(2);
+ expect(all.events.map((e:any)=>e.event_key)).toEqual(['111:messaging:m_YWJj','key2','key1','key3']);
+ expect(selected.events.map((e:any)=>e.event_key)).toEqual(['111:messaging:m_YWJj','key2']);
+ expect(all.conversations).toBe(2);expect(selected.conversations).toBe(1);
+ expect(JSON.stringify(all)).not.toContain('private-url');
+ expect(before[0].employee.summary).toMatchObject({answered_client_days:1});
+ expect(before[0].employee.summary.unattributed_reply_client_days).toBeGreaterThan(0);
+ // Use the identical candidate definitions on the disposable full schema.
+ const install=async(specs:string[])=>{
+  await db.exec('DROP INDEX app_private.veo_calendar_compact_conversation');
+  for(const [n,spec] of specs.entries())
+   await db.exec('CREATE INDEX trial_conversation_'+n+' ON app_private.veo_calendar_messages_compact'+spec);
+ };
+ const history=await snapshot();
+ for(const specs of [layouts.split,layouts.timed]){
+  await db.exec('SAVEPOINT candidate');
+  await install(specs);
+  expect(await business()).toEqual(before);
+  expect(await snapshot()).toEqual(history);
+  await db.exec('ROLLBACK TO candidate; RELEASE candidate');
+ }
+ await install(layouts.compact);
+ expect(await snapshot()).toEqual(history);
+ expect(await business()).toEqual(before);
+ const token=(await rows('SELECT veo_event_archive_begin(true) token'))[0].token;
+ const tenant=(await rows('SELECT veo_tenant_id t FROM pages WHERE id=$1',[page]))[0].t;
+ const lines=(await rows("SELECT row_to_json(i)::text line FROM veo_event_inbox i WHERE event_key IN ('111:messaging:m_YWJj','key1')")).map(r=>r.line);
+ const chunk=(await packCompletedEvents(lines,new Map([[page,tenant]]))).chunks[0];
+ const m=(await rows('SELECT veo_event_archive_prepare($1,$2,$3,$4,$5,$6) m',
+  [token,chunk.manifest.id,page,lines,chunk.compressed.length,sha256(chunk.compressed)]))[0].m;
+ await db.query(`INSERT INTO storage.objects SELECT id,$1,'v1',jsonb_build_object('size',$2::int) FROM storage.buckets`,[m.object_path,m.compressed_bytes]);
+ await db.query("SELECT veo_event_archive_commit($1,$2,$3,'v1','v1')",[token,m.id,lines]);
+ expect(await exportBatch('all')).toEqual(all);expect(await exportBatch('selected')).toEqual(selected);
+ expect(await business()).toEqual(before);
+ // In this isolated fixture run the real export and demographic readers
+ // against reports rebuilt from the packed IDs, including an unrecognized ID.
+ expect(await rows(`SELECT count(*)::int n FROM app_private.veo_history_reports h
+   CROSS JOIN LATERAL jsonb_array_elements(h.events) v WHERE h.report_hash IS NOT NULL
+   AND v ? 'slot' AND v#>'{msgs,0,m}' IS NULL`)).toEqual([{n:1}]);
+ await db.exec('SAVEPOINT packed_reports');
+ await db.exec("UPDATE app_private.veo_history_reports SET report_hash=NULL");
+ await expect(exportBatch('all')).rejects.toThrow('Missing history proof');
+ await db.exec('ROLLBACK TO packed_reports');
+ await db.exec("UPDATE app_private.veo_history_reports SET report_hash=sha256('corrupt'::bytea)");
+ await expect(exportBatch('all')).rejects.toThrow('integrity failure');
+ await db.exec('ROLLBACK TO packed_reports');
+ await db.exec('DELETE FROM app_private.veo_event_archive_keys WHERE ordinal=0');
+ await expect(exportBatch('all')).rejects.toThrow('sequence incomplete');
+ await db.exec('ROLLBACK TO packed_reports');
+ await db.exec(`UPDATE app_private.veo_history_reports h SET events=app_private.veo_history_expand(
+    h.archive_number,h.events,h.report_hash),report_hash=NULL`);
+ expect(await exportBatch('all')).toEqual(all);
+ expect(await business()).toEqual(before);
+ await db.exec('CREATE TEMP TABLE replay AS TABLE app_private.veo_event_archive_keys; CREATE TEMP TABLE reports AS TABLE app_private.veo_history_reports');
+ for(const sql of createLayouts)await db.exec(sql);
+ const bounds=[1,2147483647];
+ for(const sql of [packKeys,packReports])await db.query(sql,bounds);
+ expect(await rows(verifyGroups,bounds)).toEqual([{groups:1,keys:2,reused:1,events:2,reports_match:true,mismatches:0}]);
+ // Rebuild from the original, individually indexed keys so this path
+ // remains independent of the optional grouped replay lookup.
+ await db.exec(`DROP TABLE pg_temp.grouped_keys;
+   UPDATE app_private.veo_history_reports h
+   SET events=pg_temp.decode_projection(s.events,g.ids),senders=s.senders
+   FROM pg_temp.small_reports s CROSS JOIN LATERAL (
+     SELECT array_agg(k.event_key ORDER BY k.ordinal) ids
+     FROM app_private.veo_event_archive_keys k WHERE k.archive_number=s.archive_number
+   ) g
+   WHERE h.archive_number=s.archive_number`);
+ expect(await exportBatch('all')).toEqual(all);
+ expect(await exportBatch('selected')).toEqual(selected);
+ expect(await business()).toEqual(before);
+ // Use the isolated shared-identity writer on the same archived fixture.
+ await db.exec(readFileSync('scripts/sql/veo-shared-identity-trial.sql','utf8'));
+ await db.query("INSERT INTO trial.pages VALUES($1,'111')",[page]);
+ await db.query(`INSERT INTO trial.inbox
+    SELECT line::jsonb->>'event_key',$1,(line::jsonb->>'occurred_at')::timestamptz,line
+    FROM unnest($2::text[]) line`,[page,lines]);
+ await db.exec(`INSERT INTO trial.calendar(page_id,at_time,mid,manual)
+    SELECT page_id,at_time,app_private.veo_calendar_pack_mid('m_YWJj'),false
+    FROM trial.inbox WHERE k='111:messaging:m_YWJj'`);
+ await db.query('SELECT trial.finish($1,$2,$3,$4)',[m.archive_number,page,lines,chunk.manifest.sha256]);
+ expect(await rows('SELECT count(*)::int n FROM trial.calendar WHERE num IS NOT NULL')).toEqual([{n:1}]);
+ expect(await rows('SELECT count(*)::int n FROM trial.extras')).toEqual([{n:1}]);
+ expect(await rows(`SELECT count(*)::int n FROM trial.replay r JOIN app_private.veo_event_archive_keys k
+   ON (r.num,r.ord,r.event_key)=(k.archive_number,k.ordinal,k.event_key)`)).toEqual([{n:2}]);
+ await db.exec(`UPDATE app_private.veo_history_reports h
+   SET events=pg_temp.decode_projection(s.events,g.ids),senders=s.senders
+   FROM pg_temp.small_reports s CROSS JOIN LATERAL (
+     SELECT array_agg(k.event_key ORDER BY k.ord) ids FROM trial.replay k WHERE k.num=s.archive_number
+   ) g WHERE h.archive_number=s.archive_number`);
+ expect(await exportBatch('all')).toEqual(all);
+ expect(await exportBatch('selected')).toEqual(selected);
+ expect(await business()).toEqual(before);
+ expect(await snapshot()).toEqual(history);
+ await db.exec('ROLLBACK TO packed_reports; RELEASE packed_reports');
+ await db.exec("DELETE FROM app_private.veo_history_reports; SAVEPOINT missing");
+ expect(await gate()).toMatchObject({ready:false,reason:'reporting'});
+ await expect(exportBatch('all')).rejects.toThrow('backfill required');await db.exec('ROLLBACK TO missing');
+ expect((await business())[0].evidence).toBeNull();
+ await db.exec('SAVEPOINT bad');
+ await expect(rows('SELECT app_private.veo_project_history($1,$2)',[m.archive_number,[...lines].reverse()])).rejects.toThrow('verification failed');
+ await db.exec('ROLLBACK TO bad');
+ for(let i=0;i<2;i++)await db.query('SELECT app_private.veo_project_history($1,$2)',[m.archive_number,lines]);
+ expect(await gate()).toMatchObject({ready:true,recent_pair_bytes:m.compressed_bytes*2});
+ await db.exec(`SAVEPOINT rate_limit;
+   INSERT INTO app_private.veo_event_archives(id,tenant_id,page_id,object_path,state,row_count,raw_bytes,compressed_bytes,
+    raw_sha256,compressed_sha256,first_at,last_at)
+   SELECT gen_random_uuid(),tenant_id,page_id,object_path||n,'aborted',1,262144,262144,raw_sha256,compressed_sha256,first_at,last_at
+   FROM app_private.veo_event_archives CROSS JOIN generate_series(1,8) n WHERE state='committed'`);
+ expect(await gate()).toMatchObject({ready:true,max_batches:3});
+ await db.exec(`INSERT INTO app_private.veo_event_archives(id,tenant_id,page_id,object_path,state,row_count,raw_bytes,compressed_bytes,
+    raw_sha256,compressed_sha256,first_at,last_at)
+   SELECT gen_random_uuid(),tenant_id,page_id,object_path||n,'aborted',1,262144,262144,raw_sha256,compressed_sha256,first_at,last_at
+   FROM app_private.veo_event_archives CROSS JOIN generate_series(9,11) n WHERE state='committed'`);
+ expect(await gate()).toMatchObject({ready:false,reason:'daily_limit'});
+ await db.exec("UPDATE app_private.veo_event_archives SET created_at=now()-interval '25 hours' WHERE state='aborted'");
+ expect(await gate()).toMatchObject({ready:true});
+ await db.exec('ROLLBACK TO rate_limit');
+ expect(await exportBatch('all')).toEqual(all);expect(await business()).toEqual(before);
+ expect((await rows(`SELECT has_function_privilege('authenticated','public.veo_export_history(uuid,uuid)','EXECUTE') allowed,
+  has_table_privilege('service_role','app_private.veo_history_reports','SELECT') raw`))[0]).toEqual({allowed:false,raw:false});
+}),30000);
+
+it('resumes at an exact event key, excludes late arrivals and rejects a revoked job',async()=>isolated(async()=>{
+ await db.query(`INSERT INTO veo_event_inbox(event_key,page_id,occurred_at,payload,status)
+ SELECT 'e'||(1000+n),$1,now(), '{"entry":[{"messaging":[{"sender":{"id":"111"},"recipient":{"id":"person"},"message":{"text":"ok"}}]}]}'::jsonb,
+ 'done' FROM generate_series(1,251) n`,[page]);
+ await db.query(`INSERT INTO conversation_export_jobs(id,created_by,page_id,scope,status,filename,storage_prefix,claim_token)
+ VALUES($1,$2,$3,'all','running','test.csv','test',$4)`,[id(40),worker,page,id(41)]);
+ const fetch=async(token=id(41))=>(await rows('SELECT veo_export_history($1,$2) r',[id(40),token]))[0].r;
+ const first=await fetch();expect(first.events).toHaveLength(250);
+ await db.query('UPDATE conversation_export_jobs SET next_cursor=$1',[first.cursor]);
+ await db.query(`INSERT INTO veo_event_inbox(event_key,page_id,occurred_at,payload,received_at)
+ SELECT 'e1250z',page_id,occurred_at,payload,now()+interval '1 second' FROM veo_event_inbox LIMIT 1`);
+ const last=await fetch();expect(last).toMatchObject({processed:1,conversations:1,cursor:null,events:[{event_key:'e1251'}]});
+ await db.exec('SAVEPOINT expired');
+ await expect(fetch(id(42))).rejects.toThrow();await db.exec('ROLLBACK TO expired');
+ await db.query('UPDATE veo_accounts SET active=false WHERE user_id=$1',[worker]);
+ await expect(fetch()).rejects.toThrow();
+}),30000);
+
+it('keeps timed client lookup and restricts date lookup to inbound rows',async()=>isolated(async()=>{
+ const indexes=await rows("SELECT indexname,indexdef FROM pg_indexes WHERE schemaname='app_private' AND tablename='veo_calendar_messages_compact'");
+ expect(indexes.find(row=>row.indexname==='veo_calendar_compact_date').indexdef).toContain('WHERE (NOT outbound)');
+ expect(indexes.find(row=>row.indexname==='veo_calendar_compact_conversation').indexdef).toMatch(/btree \(client_psid, outbound, occurred_at\)$/);
+ await ready();
+ const counts=await rows('SELECT count(*)::int n,count(*) FILTER(WHERE NOT outbound)::int inbound FROM app_private.veo_calendar_messages_compact');
+ expect(counts).toEqual([{n:600,inbound:400}]);
+ const patch=schemaMigrationPlan().find(m=>m.name.startsWith('202612150006_'))!;
+ await expect(db.exec(patch.sql)).rejects.toThrow('Unexpected calendar index definition');
+}));
+
+it('reconciles only exact Page app echoes before the first pending blocker in a conversation',async()=>isolated(async()=>{
+ await ready();await cutover();
+ const at=Date.now()-10*86400000,psid='2000000000000001';
+ const timestamp=new Date(at).toISOString();
+ for(const mid of ['m_YWJj','m_YWJk','m_YWJl']){
+  const event={sender:{id:'111'},recipient:{id:psid},timestamp:at,message:{mid,app_id:5678,is_echo:true,text:'hello'}};
+  await db.query("INSERT INTO veo_event_inbox(event_key,page_id,occurred_at,received_at,payload,status,next_attempt_at) VALUES($1,$2,$3,$3,$4,'queued',$3)",
+   ['111:messaging:'+mid,page,timestamp,JSON.stringify({object:'page',entry:[{id:'111',messaging:[event]}]})]);
+  await db.query('SELECT app_private.veo_calendar_record($1,$2,$3,true,$4,false)',[page,mid,psid,timestamp]);
+ }
+ const review=async()=> (await rows('SELECT can_finish FROM app_private.veo_echo_review(NULL,20)')).map(r=>r.can_finish);
+ expect(await review()).toEqual([true,true,true]);
+ await db.exec("UPDATE veo_event_inbox SET last_error='hold' WHERE event_key LIKE '%YWJk'");
+ expect(await review()).toEqual([true,false,false]);
+ for(const change of [
+  "attempts=1", "received_at=now()-interval '7 days'", "lease_until=now()+interval '1 hour'",
+  "payload=jsonb_set(payload,'{entry,0,messaging,0,message,text}',to_jsonb('Lead stage set to Qualified'::text))",
+  "payload=payload#-'{entry,0,messaging,0,message,app_id}'",
+  "payload=jsonb_set(payload,'{entry,0,messaging,0,message,is_echo}','false')",
+  "payload=jsonb_set(payload,'{entry,0,changes}','[]')",
+  "payload=jsonb_set(payload,'{entry,0,messaging,0,timestamp}','123')"
+ ]){
+  await db.exec('SAVEPOINT mismatch');
+  await db.exec("UPDATE veo_event_inbox SET "+change+" WHERE event_key LIKE '%YWJj'");
+  expect(await review()).toEqual([false,false,false]);
+  await db.exec('ROLLBACK TO mismatch; RELEASE mismatch');
+ }
+ await db.exec("UPDATE app_private.veo_calendar_messages_compact SET manual_source=true WHERE message_id=app_private.veo_calendar_pack_mid('m_YWJj')");
+ expect(await review()).toEqual([false,false,false]);
+ expect((await rows("SELECT has_function_privilege('authenticated','app_private.veo_echo_review(text,integer)','EXECUTE') allowed"))[0].allowed).toBe(false);
 }));

@@ -1,4 +1,5 @@
 'use client';
+import { invalidateRequests } from '@/lib/request-gate';
 import { Suspense, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
@@ -95,7 +96,7 @@ function Workspace() {
                 setRetryableLoad(e.status === 429 || e.status >= 500 || e instanceof TypeError);
             }
         });
-        return () => { controller.abort(); refreshGeneration.current++; };
+        return () => { controller.abort(); invalidateRequests(refreshGeneration); };
         // Area context does not use client search, page or pagination filters.
         // Those controls refresh their own complete lists instead of reloading team finances.
     }, [day, view, dealStatus, retry]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -110,8 +111,9 @@ function Workspace() {
         fetch(`/api/workspace?contact_id=${encodeURIComponent(id)}`, { signal: controller.signal }).then(async r => { const b = await r.json(); if (!r.ok) throw new Error(b.error); if (b.contact) setPicked({ ...b.contact, page_name: pages.find(p => p.id === b.contact.page_id)?.name || 'Assigned Page' }); }).catch(e => { if (e.name !== 'AbortError') setMessage(e.message); });
         return () => controller.abort();
     }, [params.get('contact_id'), view]); // eslint-disable-line react-hooks/exhaustive-deps
+    const dashboardRole = data?.scope.role;
     useEffect(() => {
-        if (!data || ['owner', 'team_leader'].includes(data.scope.role) || view !== 'dashboard') return;
+        if (!dashboardRole || ['owner', 'team_leader'].includes(dashboardRole) || view !== 'dashboard') return;
         setContactsLoading(true);
         let stop: (() => void) | undefined;
         const timer = setTimeout(() => {
@@ -125,7 +127,7 @@ function Workspace() {
             }, { intervalMs: 30000, immediate: true });
         }, contactSearchSchedule.current(query));
         return () => { clearTimeout(timer);stop?.(); };
-    }, [page, query, contactOffset, view, data?.scope.role]);
+    }, [page, query, contactOffset, view, dashboardRole]);
     useEffect(() => {
         if (!['sync', 'capacity', 'dashboard'].includes(view)) return;
         return startAdaptivePolling(async signal => {

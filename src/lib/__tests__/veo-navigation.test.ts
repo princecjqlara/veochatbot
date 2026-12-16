@@ -12,12 +12,13 @@ it('keeps contact navigation active while reading a full contact profile', () =>
 it('keeps every implemented top-level dashboard tool reachable for the Owner', () => {
     const links = dashboardNavigation('owner').flatMap(group => group.items.map(item => item.href));
     const root = 'src/app/dashboard';
-    const pages = readdirSync(root, { withFileTypes: true }).filter(entry => entry.isDirectory() && existsSync(join(root, entry.name, 'page.tsx')));
+    const pages = readdirSync(root, { withFileTypes: true }).filter(entry => entry.name !== 'campaigns' && entry.isDirectory() && existsSync(join(root, entry.name, 'page.tsx')));
     for (const page of pages) expect(links, 'Missing Owner tool: ' + page.name).toContain('/dashboard/' + page.name);
 });
 it.each(['owner', 'team_leader', 'manager', 'member'])('keeps all existing shared tools reachable for %s', role => {
     const links = dashboardNavigation(role).flatMap(group => group.items.map(item => item.href));
-    for (const tool of ['contacts', 'tags', 'pipeline', 'campaigns', 'exports', 'history', 'templates', '7-day-contacts']) expect(links).toContain('/dashboard/' + tool);
+    expect(links).not.toContain('/dashboard/campaigns');
+    for (const tool of ['contacts', 'tags', 'pipeline', 'exports', 'history', 'templates', '7-day-contacts']) expect(links).toContain('/dashboard/' + tool);
     if (role !== 'owner') for (const tool of ['connect', 'settings', 'chatbot', 'pricing', 'automations', 'welcome']) expect(links).not.toContain('/dashboard/' + tool);
 });
 it.each(['owner', 'team_leader', 'manager', 'member'])('maps every %s menu destination to exactly one active page', role => {
@@ -30,4 +31,12 @@ it.each(['owner', 'team_leader', 'manager', 'member'])('maps every %s menu desti
 });
 it.each(['closed', 'done'])('preserves the old %s deal links', view => {
     expect(dashboardLocation('member', '/dashboard/workspace', new URLSearchParams({ view }))).toEqual({ group: 'Sales', label: 'Deals' });
+});
+
+it('keeps the owner chatbot, teams, salaries and financial reports available after retiring campaigns', () => {
+    const links = dashboardNavigation('owner').flatMap(group => group.items.map(item => item.href));
+    for (const page of ['chatbot', 'insights', '7-day-contacts', 'workspace?view=accounts', 'workspace?view=capacity',
+        'workspace?view=salary', 'workspace?view=receipts', 'workspace?view=performance', 'workspace?view=budget']) {
+        expect(links).toContain('/dashboard/' + page);
+    }
 });

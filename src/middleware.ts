@@ -1,10 +1,17 @@
+import { rejectUnauthorizedCron } from './lib/cron-auth';
 import { NextRequest, NextResponse } from 'next/server';
+import { retiredMessaging } from './lib/retired-messaging';
 import { getToken } from 'next-auth/jwt';
 import { localBackendFetch } from './lib/local-backend-fetch';
 
 // Service-role-backed legacy endpoints pass this boundary as well as their own checks.
 export async function middleware(request: NextRequest) {
     const path = request.nextUrl.pathname;
+    // Reject old clients and scheduler retries before any database work.
+    if (/^\/api\/(?:facebook\/messages\/send|cron\/campaign-(?:loop|scheduled)|campaigns\/[^/]+\/send|pages\/[^/]+\/contacts\/tracked-bulk-message)\/?$/.test(path)
+        || (/^\/api\/campaigns\/?$/.test(path) && !['GET', 'HEAD'].includes(request.method))) {
+        return retiredMessaging();
+    }
     if (process.env.VEO_LOCAL_BACKEND === 'true') {
         if (path.startsWith('/api/local-test/') || path === '/local-test') return NextResponse.json({ error:'Unavailable' }, { status:404 });
         if (path.startsWith('/api/local-backend/')) return NextResponse.next(); // Routes verify the signed capability or current session.
@@ -38,18 +45,11 @@ export async function middleware(request: NextRequest) {
         return NextResponse.json({ ok: false, skipped: true, reason: 'temporary_background_pause', resumes_at: new Date(backgroundResumeAt).toISOString() },
             { status: 503, headers: { 'Cache-Control': 'no-store', 'Retry-After': String(Math.min(60, Math.max(1, Math.ceil((backgroundResumeAt - Date.now()) / 1000)))) } });
     }
+    if (path.startsWith('/api/cron/')) return rejectUnauthorizedCron(request) ?? NextResponse.next();
     if (process.env.VEO_WORKSPACE_ENABLED !== 'true') return NextResponse.next();
     if (path === '/api/sales-form') return NextResponse.next(); // The route requires an expiring, contact-scoped capability.
     if (/^\/api\/chatbot-media\/[a-f0-9-]{36}$/i.test(path) && request.nextUrl.searchParams.has('token')) return NextResponse.next(); // Route verifies a short-lived, asset-bound signature.
     if (path.startsWith('/api/auth/') || ['/api/facebook/webhook', '/api/facebook/partner-webhook', '/api/telegram/webhook', '/api/workspace/handoff'].includes(path)) return NextResponse.next();
-    if (path.startsWith('/api/cron/')) {
-        // cron-jobs.org calls the five public recurring routes without a secret.
-        // Every other cron path still requires the Bearer CRON_SECRET.
-        if (!/^\/api\/cron\/(sync|campaign-scheduled|campaign-loop|follow-up-automations|exports)$/.test(path)) {
-            if (!process.env.CRON_SECRET || request.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-        }
-        return NextResponse.next();
-    }
     if (/^\/api\/(test-|check-oauth)/.test(path)) return NextResponse.json({ error: 'Unavailable' }, { status: 404 });
     const identitySync = path === '/api/workspace/contacts/sync';
     if (!identitySync && /\/sync$|\/refresh-evidence$|\/profile\/finance$/.test(path)) return NextResponse.json({ error: 'Historical imports are disabled. Record verified sales in the VEO workspace.' }, { status: 410 });

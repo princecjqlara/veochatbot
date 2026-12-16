@@ -1,4 +1,4 @@
-export const HINT_PATHS=['/api/cron/incentives','/api/cron/receipt-photos','/api/cron/workspace-events','/api/cron/chatbot'];
+export const HINT_PATHS=['/api/cron/incentives','/api/cron/receipt-photos','/api/cron/workspace-events','/api/cron/chatbot','/api/cron/contact-profiles','/api/cron/messaging-auto-tag'];
 /** Only a fresh, bounded, explicitly typed snapshot may suppress work.
  * Missing/failed probes restore ordinary scheduling, never invent empty work. */
 export function workHints(payload,now=Date.now()) {

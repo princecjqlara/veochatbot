@@ -1,5 +1,6 @@
 'use client';
 
+import DirectImage from 'next/image';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSession } from 'next-auth/react';
 import { AlertCircle, Bot, CheckCircle2, ChevronDown, ChevronUp, CircleDashed, Filter, GitBranch, RefreshCw, Search, Users } from 'lucide-react';
@@ -397,7 +398,7 @@ export default function PipelinePage() {
                                         <td className="p-3">
                                             <div className="flex items-center gap-3">
                                                 {contact.profile_pic ? (
-                                                    <img src={contact.profile_pic} alt="" loading="lazy" decoding="async" width={40} height={40} className="h-10 w-10 rounded-full border border-slate-200 object-cover" />
+                                                    <DirectImage unoptimized src={contact.profile_pic} alt="" loading="lazy" decoding="async" width={40} height={40} className="h-10 w-10 rounded-full border border-slate-200 object-cover" />
                                                 ) : (
                                                     <div className="flex h-10 w-10 items-center justify-center border border-black bg-gray-100"><Users className="h-4 w-4" /></div>
                                                 )}

@@ -1,3 +1,4 @@
+import { rejectUnauthorizedCron } from '@/lib/cron-auth';
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabase';
 import { getPageConversations, getUserProfile } from '@/lib/facebook';
@@ -49,6 +50,8 @@ async function markPageAttempted(supabase: any, pageId: string) {
 
 // GET /api/cron/sync - Sync all pages (called by external cron service)
 export async function GET(request: NextRequest) {
+    const denied = rejectUnauthorizedCron(request);
+    if (denied) return denied;
     if (process.env.VEO_WORKSPACE_ENABLED === 'true') return NextResponse.json({ success: true, mode: 'new_events_only', message: 'Historical imports disabled; see workspace sync health.' });
     try {
         const supabase = getSupabaseAdmin();
@@ -59,7 +62,7 @@ export async function GET(request: NextRequest) {
                 ? Math.min(Math.floor(requestedPageLimit), MAX_PAGES_PER_RUN)
                 : MAX_PAGES_PER_RUN;
 
-        // Process the least recently touched page first so public cron runs rotate quickly.
+        // Process the least recently touched page first so scheduled runs rotate quickly.
         const { data: pages, error: pagesError } = await supabase
             .from('pages')
             .select('id, fb_page_id, access_token, name, updated_at')

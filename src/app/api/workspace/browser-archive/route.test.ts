@@ -11,8 +11,8 @@ function post(bytes?:ArrayBuffer, originHeader=origin) {
     return POST(new NextRequest(origin+'/api/workspace/browser-archive',{method:'POST',body:bytes,
         headers:{origin:originHeader,'x-veo-archive':'1',...(bytes?{'x-archive-id':id}:{})}}));
 }
-beforeEach(()=>{
-    vi.resetAllMocks();vi.stubEnv('NEXTAUTH_SECRET','browser-integration-fixture');
+beforeEach(()=>{vi.stubEnv('VEO_HISTORY_TRANSFERS_ENABLED','true');
+    vi.resetAllMocks();vi.stubEnv('NEXT_PUBLIC_VEO_BROWSER_EVENT_ARCHIVE_ENABLED','true');vi.stubEnv('NEXTAUTH_SECRET','browser-integration-fixture');
     m.session.mockResolvedValue({user:{id:'head'}});m.scope.mockResolvedValue({role:'owner',tenant_id:'tenant'});
     m.rpc.mockImplementation(async (name:string)=>({data:name==='veo_can_page'?true:{metrics_fresh:true,resource_metrics_fresh:true}}));
     m.run.mockImplementation(async(_db,options)=>({archived_rows:await options.beforeCommit({id,tenant_id:'tenant',page_id:'page'},Buffer.from('fixture archive'))?1:0}));
@@ -41,4 +41,20 @@ it('accepts an empty streamed poll and rejects unidentified bytes', async () => 
             headers:{origin,'x-veo-archive':'1'}});
         expect((await POST(request)).status).toBe(status);
     }
+});
+
+it('pauses both offers and pending receipts before any worker, session or database work', async()=>{
+    vi.stubEnv('NEXT_PUBLIC_VEO_BROWSER_EVENT_ARCHIVE_ENABLED', undefined);
+    for(const body of [undefined, new ArrayBuffer(32)]) {
+        expect(await (await post(body)).json()).toEqual({skipped:'disabled'});
+    }
+    expect(m.session).not.toHaveBeenCalled();
+    expect(m.rpc).not.toHaveBeenCalled();
+    expect(m.run).not.toHaveBeenCalled();
+});
+
+it('requires fresh server opt-in even if the prior archive control is enabled', async () => {
+    vi.stubEnv('VEO_HISTORY_TRANSFERS_ENABLED', undefined);
+    expect(await (await post()).json()).toEqual({skipped:'disabled'});
+    expect(m.rpc).not.toHaveBeenCalled();
 });

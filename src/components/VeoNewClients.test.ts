@@ -10,6 +10,20 @@ const item = { id: 'client', page_id: 'page', name: 'New client', page_name: 'VE
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(async () => { if (view) await act(async () => view.unmount());vi.useRealTimers();vi.unstubAllGlobals(); });
 async function tick() { await act(async () => { await vi.advanceTimersByTimeAsync(300); }); }
+it('clears the previous staff list and requests a fresh list when the account changes', async () => {
+    const previous = { ...item, name: 'First account fixture' };
+    const fetcher = vi.fn()
+        .mockResolvedValueOnce(Response.json({ items: [previous], roster: [], readiness: { ready: false }, total: 1 }))
+        .mockResolvedValueOnce(Response.json({ items: [], roster: [], readiness: { ready: false }, total: 0 }));
+    vi.stubGlobal('fetch', fetcher);
+    await act(async () => { view = create(createElement(Clients, { scope, pages: [] })); });
+    await tick();
+    expect(text(view.toJSON())).toContain(previous.name);
+    await act(async () => view.update(createElement(Clients, { scope: { ...scope, user_id: 'other' }, pages: [] })));
+    expect(text(view.toJSON())).not.toContain(previous.name);
+    await tick();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+});
 it('starts initial and Page filter reads immediately while debouncing only typing', async () => {
     const fetcher = vi.fn(async () => Response.json({ items: [], roster: [], readiness: { ready: false }, total: 0 }));vi.stubGlobal('fetch', fetcher);
     await act(async () => { view = create(createElement(Clients, { scope, pages: [{ id: 'page', name: 'Page' }] })); });

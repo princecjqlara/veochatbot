@@ -36,7 +36,7 @@ it.each(['member', 'manager', 'team_leader'])('keeps Owner setup unavailable to 
 it('lists expired, unknown and disabled saved Pages and keeps old management tools reachable', async () => {
     await render();
     for (const page of pages) expect(content(view.toJSON())).toContain(page.name);
-    for (const label of ['Reconnect all saved Pages', 'Sync all connected Pages', 'Setup templates', 'Sync contacts', 'Manage team access', 'Contacts & bulk tools', 'AI chatbot', 'Telegram routing']) expect(content(view.toJSON())).toContain(label);
+    for (const label of ['Reconnect all saved Pages', 'Sync all connected Pages', 'Setup templates', 'Sync contacts', 'Manage team access', 'Contacts', 'AI chatbot', 'Telegram routing']) expect(content(view.toJSON())).toContain(label);
     expect(content(view.toJSON())).toContain('Unable to verify');
     await act(async () => view.root.findByProps({ 'aria-label': 'Filter connection status' }).props.onChange({ target: { value: 'disabled' } }));
     expect(view.root.findAllByType('tbody')[0].findAllByType('tr')).toHaveLength(1);

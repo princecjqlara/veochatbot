@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NextRequest } from 'next/server';
 
 const mocks = vi.hoisted(() => ({
@@ -23,7 +23,7 @@ vi.mock('../../../../lib/contact-name-repair', () => ({
 
 function createRequest(): NextRequest {
     return new Request('http://localhost:3000/api/cron/sync', {
-        method: 'GET'
+        method: 'GET', headers: { authorization: 'Bearer sync-test' }
     }) as NextRequest;
 }
 
@@ -86,9 +86,12 @@ async function loadRoute() {
 }
 
 describe('GET /api/cron/sync', () => {
+    afterEach(()=>{vi.unstubAllEnvs();});
     beforeEach(() => {
         vi.clearAllMocks();
         vi.unstubAllEnvs();
+        vi.stubEnv('CRON_SECRET','sync-test');
+        vi.stubEnv('VEO_WORKSPACE_ENABLED','false');
         mocks.repairMissingContactNamesForPage.mockResolvedValue({
             checked: 0,
             repaired: 0,
@@ -97,6 +100,18 @@ describe('GET /api/cron/sync', () => {
         });
     });
 
+    it('rejects unsigned sync before loading Pages',async()=>{
+        const { GET } = await loadRoute();
+        expect((await GET(new Request('https://veo.test/api/cron/sync') as NextRequest)).status).toBe(401);
+        expect(mocks.getSupabaseAdmin).not.toHaveBeenCalled();
+    });
+
+    it('keeps historical sync disabled for the production workspace',async()=>{
+        vi.stubEnv('VEO_WORKSPACE_ENABLED','true');
+        const {GET}=await loadRoute();
+        expect(await (await GET(createRequest())).json()).toMatchObject({mode:'new_events_only'});
+        expect(mocks.getSupabaseAdmin).not.toHaveBeenCalled();
+    });
     it('keeps the participant name when profile lookup returns placeholder UNKNOWN', async () => {
         const { GET } = await loadRoute();
         const supabase = createSupabaseMock();

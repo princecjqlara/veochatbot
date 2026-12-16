@@ -25,12 +25,13 @@ const text = (node: ReactTestInstance | string): string => typeof node === 'stri
 
 describe('Test Chat button interactions', () => {
     let view: ReactTestRenderer;
-    let reply: Mock<[Record<string, any>], Response | Promise<Response>>;
+    type Reply = (body: Record<string, any>) => Response | Promise<Response>;
+    let reply: Mock<Reply>;
     let requests: Array<Record<string, any>>;
 
     beforeEach(async () => {
         requests = [];
-        reply = vi.fn<[Record<string, any>], Response | Promise<Response>>((body) => {
+        reply = vi.fn<Reply>((body) => {
             const messages = renderCommercialVideoMessages({
                 parts: [], details: body.collected_details, action: 'send_form',
                 customerMessage: body.message, contactName: body.contact_name,

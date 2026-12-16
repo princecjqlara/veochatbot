@@ -26,6 +26,20 @@ function fixture(stage = 'engaged', source = 'chatbot', options: { state?: Recor
 afterEach(() => { vi.clearAllMocks(); vi.unstubAllGlobals(); });
 
 describe('terminal delivery stops', () => {
+    it('rechecks the reply window if it closes during the final Messenger read', async () => {
+        vi.useFakeTimers();
+        try {
+            const f = fixture();
+            mocks.getConversationForPsid.mockImplementationOnce(async () => {
+                vi.advanceTimersByTime(2000);
+                return { messages: { data: [] } };
+            });
+            const anchorInboundAt = new Date(Date.now() - 86400000 + 61000).toISOString();
+            await expect(assertChatbotDeliveryAllowed({ ...f.input, anchorInboundAt, enforceReplyWindow: true }))
+                .rejects.toBeInstanceOf(ChatbotDeliveryStoppedError);
+            expect(mocks.getConversationForPsid).toHaveBeenCalledOnce();
+        } finally { vi.useRealTimers(); }
+    });
     it('blocks an existing order even when the saved stage is still qualified and the state is active', async () => {
         const f = fixture('qualified', 'chatbot', { state: { status: 'active', automation_resumed_at: '2026-11-14T00:00:00Z' } });
         f.input.supabase.rpc.mockResolvedValue({ data: 'order_created', error: null } as any);

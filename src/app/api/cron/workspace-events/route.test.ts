@@ -30,3 +30,12 @@ it('keeps live collection every minute and staggers background identity imports 
  expect(config.jobs).toContainEqual(expect.objectContaining({path:'/api/cron/workspace-events',schedule:'* * * * *'}));
  expect(config.jobs).toContainEqual(expect.objectContaining({path:'/api/cron/contact-identities',schedule:'9-59/15 * * * *'}));
 });
+
+it('keeps Core running when an owner recovery call fails',async()=>{
+ vi.stubEnv('CRON_SECRET','cron');vi.stubEnv('VEO_WORKSPACE_ENABLED','true');vi.stubEnv('VEO_CONVERSATION_ROUTING','true');
+ m.rpc.mockResolvedValueOnce({error:true}).mockResolvedValueOnce({data:0});
+ m.events.mockResolvedValue(2);
+ expect(await (await GET(request())).json()).toEqual({ok:true,contacts_recovered:0,processed:2,recovery:{unavailable:true}});
+ expect(m.rpc).toHaveBeenNthCalledWith(1,'veo_recoverable_routes',{p_owner:expect.any(String)});
+ expect(m.events).toHaveBeenCalledTimes(1);
+});

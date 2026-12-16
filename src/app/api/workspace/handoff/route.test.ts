@@ -61,6 +61,7 @@ describe('temporary photo access for Jaucian', () => {
         const body = { resource: 'telegram_link', tenant_id: '00000000-0000-4000-8000-000000000001', code: 'a'.repeat(48), telegram_user_id: 42, chat_id: -123 };
         const request = (extra: any = {}) => new NextRequest('https://veo.test/api/workspace/handoff', { method: 'POST', headers: { Authorization: 'Bearer test-key' }, body: JSON.stringify({ ...body, ...extra }) });
         expect((await POST(request())).status).toBe(200);
+        expect(m.identity.mock.calls[0][2]).toBe(m.client.mock.calls[0][0]);
         expect(m.rpc).toHaveBeenCalledWith('veo_confirm_telegram_link', { p_tenant: body.tenant_id, p_hash: expect.stringMatching(/^[a-f0-9]{64}$/), p_telegram: 42, p_chat: -123, p_username: 'actual' });
         m.rpc.mockClear();expect((await POST(request({ chat_id: -456 }))).status).toBe(403);expect(m.rpc).not.toHaveBeenCalled();
         m.identity.mockResolvedValue({ verified: true, user_id: 99, chat_id: -123 });expect((await POST(request())).status).toBe(403);expect(m.rpc).not.toHaveBeenCalled();

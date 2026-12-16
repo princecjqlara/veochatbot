@@ -1,4 +1,5 @@
 'use client';
+import { invalidateRequests } from '@/lib/request-gate';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { loadTagOptions } from '@/lib/load-tag-options';
 export default function VeoContactTags({ pageId, contactId, tags, onChanged }: { pageId: string; contactId: string; tags: any[]; onChanged: () => Promise<any> }) {
@@ -15,7 +16,7 @@ export default function VeoContactTags({ pageId, contactId, tags, onChanged }: {
     useEffect(() => {
         const controller = new AbortController(); setAvailable([]); setSelected(''); setName(''); setMessage('');setSourceQueued(false);
         void load(controller.signal).catch(() => {});
-        return () => { controller.abort(); generation.current++; };
+        return () => { controller.abort(); invalidateRequests(generation); };
     }, [load, contactId]);
     async function change(action: 'add' | 'remove', id: string) {
         const r = await fetch(`/api/pages/${pageId}/contacts/bulk-${action}-tags`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contactIds: [contactId], tagIds: [id] }) }), b = await r.json();

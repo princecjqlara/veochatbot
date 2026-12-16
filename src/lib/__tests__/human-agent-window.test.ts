@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-    getManualReplyMessagingType,
+    canAutomateReply, getManualReplyMessagingType,
     HUMAN_AGENT_REPLY_WINDOW_MS,
     STANDARD_REPLY_WINDOW_MS
 } from '../human-agent-window';
@@ -30,4 +30,11 @@ describe('getManualReplyMessagingType', () => {
         expect(getManualReplyMessagingType('invalid', now)).toBeNull();
         expect(getManualReplyMessagingType(new Date(now.getTime() + 1000).toISOString(), now)).toBeNull();
     });
+});
+
+it('only automates replies in the first day, allowing a minute for delivery', () => {
+    expect(canAutomateReply(ago(STANDARD_REPLY_WINDOW_MS - 60_001), now)).toBe(true);
+    for (const at of [undefined, 'invalid', ago(-1), ago(STANDARD_REPLY_WINDOW_MS - 60_000), ago(HUMAN_AGENT_REPLY_WINDOW_MS)]) {
+        expect(canAutomateReply(at, now)).toBe(false);
+    }
 });

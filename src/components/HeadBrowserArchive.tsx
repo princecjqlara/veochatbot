@@ -1,9 +1,11 @@
 'use client';
 
+import { browserArchiveEnabled } from '@/lib/browser-archive-policy';
 import { useEffect, useState } from 'react';
 import { acknowledgeBrowserArchive, pendingBrowserArchive, readCalendarPackets, saveBrowserArchive } from '@/lib/head-browser-store';
 
 export default function HeadBrowserArchive({actor, calendar = false}: {actor: string; calendar?: boolean}) {
+    const enabled = browserArchiveEnabled(calendar);
     const [status, setStatus] = useState('Checking browser archive');
     const [exporting, setExporting] = useState(false);
     async function exportCalendar() {
@@ -29,6 +31,7 @@ export default function HeadBrowserArchive({actor, calendar = false}: {actor: st
         finally { setExporting(false); }
     }
     useEffect(() => {
+        if (!enabled) return;
         let closed = false, timer: ReturnType<typeof setTimeout>;
         const controller = new AbortController();
         const deviceStore = calendar ? actor + ':calendar' : actor;
@@ -50,6 +53,11 @@ export default function HeadBrowserArchive({actor, calendar = false}: {actor: st
                 return 100;
             }
             const result = await response.json();
+            if (result.skipped === 'disabled') {
+                closed = true;
+                setStatus('Automatic transfers are paused.');
+                return 0;
+            }
             if (calendar && id === null && !pending && result.queue_empty) {
                 nextPage++;
                 if (++emptyPages < result.page_count) return 2000;
@@ -84,6 +92,7 @@ export default function HeadBrowserArchive({actor, calendar = false}: {actor: st
         }
         void tick();
         return () => { closed = true; controller.abort(); clearTimeout(timer); };
-    }, [actor, calendar]);
-    return <p role="status" className="px-4 pt-2 text-xs text-slate-600">{calendar && 'Calendar history - '}{status}{calendar && <button type="button" className="ml-2 underline" disabled={exporting} onClick={exportCalendar}>{exporting ? 'Exporting...' : 'Export calendar history'}</button>}</p>;
+    }, [actor, calendar, enabled]);
+    if (!enabled && !calendar) return null;
+    return <p role="status" className="px-4 pt-2 text-xs text-slate-600">{enabled && <>{calendar && 'Calendar history - '}{status}</>}{calendar && <button type="button" className="ml-2 underline" disabled={exporting} onClick={exportCalendar}>{exporting ? 'Exporting...' : 'Export saved calendar history'}</button>}</p>;
 }

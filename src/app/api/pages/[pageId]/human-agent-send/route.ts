@@ -78,11 +78,12 @@ export async function POST(
         if (!page?.access_token || !contact?.psid) {
             return NextResponse.json({ message: 'The Page or contact is not ready to send Messenger messages.' }, { status: 400 });
         }
+        let draftAnchor: string | undefined;
         let followUpMedia: ChatbotMediaAsset | null = null;
         if (followUpJobId) {
             const [{ data: followUpJob, error: followUpError }, { data: chatbotState, error: stateError }] = await Promise.all([
                 db.from('chatbot_follow_up_jobs')
-                    .select('id,status,media_asset_id')
+                    .select('id,status,media_asset_id,anchor_inbound_at')
                     .eq('id', followUpJobId)
                     .eq('page_id', pageId)
                     .eq('contact_id', contactId)
@@ -99,6 +100,7 @@ export async function POST(
             if (!followUpJob || followUpJob.status !== 'ready_manual') {
                 return NextResponse.json({ message: 'This Human Agent follow-up is no longer ready to send. Refresh the list.' }, { status: 409 });
             }
+            draftAnchor = followUpJob.anchor_inbound_at;
             if (chatbotState?.status === 'stopped') {
                 await db.from('chatbot_follow_up_jobs').update({
                     status: 'cancelled',
@@ -132,6 +134,14 @@ export async function POST(
         if (!messagingType) {
             return NextResponse.json({ message: 'Meta did not confirm a customer message within the 7-day window. Nothing was sent.' }, { status: 409 });
         }
+        if (followUpJobId && (!draftAnchor || Date.parse(draftAnchor) !== Date.parse(latestInbound.created_time))) {
+            return NextResponse.json({ message: 'The conversation changed. Review the latest customer message before replying.' }, { status: 409 });
+        }
+        const verifyWindow = () => {
+            if (getManualReplyMessagingType(latestInbound.created_time) !== messagingType) {
+                throw new Error('The reply window changed. Refresh before sending another part.');
+            }
+        };
         if (latestInbound.created_time !== contact.last_inbound_at) {
             const { error: timestampError } = await db.from('contacts')
                 .update({ last_inbound_at: latestInbound.created_time })
@@ -164,6 +174,7 @@ export async function POST(
         const stateBeforeStop = await stopChatbotForManualReply({ supabase: db, pageId, contactId, followUpJobId });
         try {
             for (const media of preparedMedia) {
+                verifyWindow();
                 const result = await sendMessengerMediaAttachment(
                     page.fb_page_id, page.access_token, contact.psid,
                     { type: media.type, url: media.url }, messagingType
@@ -176,6 +187,7 @@ export async function POST(
                 });
             }
             if (text) {
+                verifyWindow();
                 const result = await sendMessage(page.fb_page_id, page.access_token, contact.psid, text, messagingType);
                 sent.push({ kind: 'text', partId: 'text', messageId: result.message_id });
                 await recordOutboundMessageEvent(db, {

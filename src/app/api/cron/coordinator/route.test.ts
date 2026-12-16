@@ -1,5 +1,6 @@
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {NextRequest} from 'next/server';
+import manifest from '../../../../../scripts/local-cron/jobs.json';
 const m=vi.hoisted(()=>({photos:vi.fn(),dispatch:vi.fn(),other:vi.fn()}));
 vi.mock('../receipt-photos/route',()=>({GET:m.photos}));
 vi.mock('../editor-dispatch/route',()=>({GET:m.dispatch}));
@@ -8,6 +9,8 @@ vi.mock('../quotas/route',()=>({GET:m.other}));
 vi.mock('../incentives/route',()=>({GET:m.other}));
 vi.mock('../database-health/route',()=>({GET:m.other}));
 vi.mock('../event-archives/route',()=>({GET:m.other}));
+vi.mock('../event-archive-cleanup/route',()=>({GET:m.other}));
+vi.mock('../exports/route',()=>({GET:m.other}));
 vi.mock('../meta-ads-sync/route',()=>({GET:m.other}));
 vi.mock('../workspace/route',()=>({GET:m.other}));
 vi.mock('../workspace-events/route',()=>({GET:m.other}));
@@ -26,6 +29,19 @@ beforeEach(()=>{
  m.photos.mockImplementation(async()=>Response.json({ok:true,removed:0}));m.dispatch.mockImplementation(async()=>Response.json({ok:true,offered:1}));m.other.mockImplementation(async()=>Response.json({ok:true}));
 });
 afterEach(()=>{vi.unstubAllEnvs();});
+it('accepts each scheduled job in a batch without rejecting its sibling', async () => {
+    for (const { path } of manifest.jobs) {
+        const sibling = jobs.find(job => job.path !== path)!;
+        const batch = [{ path, runId: '00000000-0000-4000-8000-000000000003' }, sibling];
+        const response = await POST(request({ protocol, jobs: batch }));
+        expect(response.status, path).toBe(200);
+        const results = await records(response);
+        expect(results).toHaveLength(2);
+        for (const job of batch) {
+            expect(results.find(item => item.runId === job.runId)).toMatchObject({ path: job.path, status: 200 });
+        }
+    }
+});
 it('authenticates before probing capabilities, parsing batches or invoking work',async()=>{
  expect((await GET(request({},false))).status).toBe(401);expect((await POST(request({},false))).status).toBe(401);expect(m.photos).not.toHaveBeenCalled();
  expect(await (await GET(request())).json()).toEqual({protocol,maxBatch:2});expect(m.photos).not.toHaveBeenCalled();

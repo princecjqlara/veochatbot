@@ -17,8 +17,12 @@ if (!process.env.NEXTAUTH_URL_INTERNAL?.trim()) {
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  ...(process.env.VEO_LOCAL_BACKEND === 'true' ? { distDir: '.next-laptop-production', typescript: { tsconfigPath: 'tsconfig.laptop-production.json' }, experimental: { cpus: 2, workerThreads: false } } : {}),
-  ...(process.env.VEO_LOCAL_TEST === 'true' ? { distDir: '.next-local-test', typescript: { tsconfigPath: 'tsconfig.local-test.json' }, experimental: { cpus: 2, workerThreads: false } } : {}),
+  outputFileTracingRoot: __dirname,
+  ...(process.env.VEO_LOCAL_BACKEND === 'true' ? { distDir: '.next-laptop-production', typescript: { tsconfigPath: 'tsconfig.laptop-production.json' } } : {}),
+  ...(process.env.VEO_LOCAL_TEST === 'true' ? { distDir: '.next-local-test', typescript: { tsconfigPath: 'tsconfig.local-test.json' } } : {}),
+  // Local middleware must retain the entire 64 MiB signed upload for the route.
+  ...([process.env.VEO_LOCAL_TEST, process.env.VEO_LOCAL_BACKEND].includes('true')
+    ? { experimental: { cpus: 2, workerThreads: false, middlewareClientMaxBodySize: 65 * 1024 ** 2 } } : {}),
   // Configure for ngrok
   async headers() {
     return [

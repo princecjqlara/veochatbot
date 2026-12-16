@@ -1,4 +1,5 @@
 'use client';
+import { invalidateRequests } from '@/lib/request-gate';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { startAdaptivePolling } from '@/lib/adaptive-polling';
 const money = (n: number, currency: string) => new Intl.NumberFormat('en-PH', { style: 'currency', currency }).format(n / 100);
@@ -26,7 +27,7 @@ export default function VeoBusinessOrderPicker({ contactId, seller, closedDealId
         void fetch('/api/workspace/business-orders?' + new URLSearchParams({ contact_id: contactId }), { cache: 'no-store', signal: c.signal }).then(async r => {
             const b = await r.json();if (!r.ok) throw Error(b.error);if (!c.signal.aborted && issue === generation.current) receive(b);
         }).catch(e => { if (!c.signal.aborted && issue === generation.current) setMessage(e.message); });
-        return () => { c.abort(); mounted.current = false; generation.current++; };
+        return () => { c.abort(); mounted.current = false; invalidateRequests(generation); };
     }, [contactId, receive]);
     useEffect(() => {
         if (!waiting || busy) return;

@@ -13,6 +13,21 @@ import {
 } from '@/lib/chatbot-control';
 
 describe('chatbot conversation controls', () => {
+    it('saves delayed refusals without renewing an expired window or violating the state date constraint', async () => {
+        const inboundAt='2026-11-01T00:00:00.000Z';
+        const now=new Date('2026-12-16T00:00:00Z');
+        for(const existingState of [null,{started_at:'2026-11-20T00:00:00.000Z',status:'active'} as ChatbotContactState]){
+            const upsert=vi.fn().mockResolvedValue({error:null});
+            await saveChatbotContactState({from:()=>({upsert})},{
+                pageId:'page',contactId:'contact',existingState,inboundAt,now,stopReason:'refusal'
+            });
+            const row=upsert.mock.calls[0][0];
+            expect(row).toMatchObject({status:'stopped',stop_reason:'refusal',last_inbound_at:inboundAt,
+                started_at:existingState?.started_at || inboundAt});
+            expect(Date.parse(row.window_expires_at)).toBeGreaterThanOrEqual(Date.parse(row.started_at));
+            expect(Date.parse(row.window_expires_at)).toBeLessThan(now.getTime());
+        }
+    });
     it('limits live trial mode to the selected contact', () => {
         expect(isChatbotContactAllowed(undefined, 'contact_1')).toBe(true);
         expect(isChatbotContactAllowed({ trial_mode_enabled: false, trial_contact_id: null }, 'contact_1')).toBe(true);

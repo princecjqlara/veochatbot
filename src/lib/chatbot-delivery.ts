@@ -1,3 +1,4 @@
+import { canAutomateReply } from '@/lib/human-agent-window';
 import { getConversationForPsid } from '@/lib/facebook';
 import { getChatbotContactState, getChatbotHandoffOptions, saveChatbotContactState, isChatbotContactAllowed } from '@/lib/chatbot-control';
 import { isPipelineClosedForAutomation, pipelineStageForMessengerSignal, updateContactPipelineStage } from '@/lib/contact-pipeline';
@@ -16,6 +17,7 @@ export async function assertChatbotDeliveryAllowed(input: {
     contactId: string;
     psid: string;
     anchorInboundAt?: string;
+    enforceReplyWindow?: boolean;
     followUp?: boolean;
     followUpJobId?: string;
     automationEpoch?: number;
@@ -41,7 +43,8 @@ export async function assertChatbotDeliveryAllowed(input: {
         if (jobResult?.error) throw new Error(jobResult.error.message);
         const contact = contactResult.data;
         const config = configResult?.data;
-        if (!contact || salesStop || contact.chatbot_enabled === false || (enforceChatbotSettings && (!config?.enabled || !isChatbotContactAllowed(config, input.contactId))) ||
+        if ((input.enforceReplyWindow && !canAutomateReply(input.anchorInboundAt)) ||
+            !contact || salesStop || contact.chatbot_enabled === false || (enforceChatbotSettings && (!config?.enabled || !isChatbotContactAllowed(config, input.contactId))) ||
             (input.followUpJobId && jobResult?.data?.status !== 'processing') ||
             (input.followUp && enforceChatbotSettings && !config?.follow_up_enabled) ||
             state?.status === 'stopped' || isPipelineClosedForAutomation(contact?.pipeline_stage, contact?.pipeline_stage_source, config) ||

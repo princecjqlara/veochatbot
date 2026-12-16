@@ -97,16 +97,16 @@ try {
     assert.equal(future.status, 400, 'Future targets cannot be frozen through the dashboard');
     const importRoute = await fetch(origin + '/api/pages/' + receipt.pages[0].id + '/sync', { method: 'POST', signal: AbortSignal.timeout(20000) });
     assert.equal(importRoute.status, 410);
-    const handoff = await fetch('https://jaucianassitant.vercel.app/api/veo/handoff', { method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(20000) });
+    const handoff = await fetch('https://veo-jaucian.vercel.app/api/veo/handoff', { method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(20000) });
     assert.equal(handoff.status, 401);
     if (process.env.VEO_JAUCIAN_SECRET) {
-        const authenticated = await fetch('https://jaucianassitant.vercel.app/api/veo/handoff', { method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.VEO_JAUCIAN_SECRET}` }, signal: AbortSignal.timeout(20000) });
+        const authenticated = await fetch('https://veo-jaucian.vercel.app/api/veo/handoff', { method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.VEO_JAUCIAN_SECRET}` }, signal: AbortSignal.timeout(20000) });
         assert.equal(authenticated.status, 409, 'The shared handoff key must authenticate before validating an empty payload');
         result.authenticated_handoff_verified_without_sending = true;
     }
-    const suno = await fetch('https://jaucianassitant.vercel.app/api/suno/makata', { signal: AbortSignal.timeout(20000) });
+    const suno = await fetch('https://veo-jaucian.vercel.app/api/suno/makata', { signal: AbortSignal.timeout(20000) });
     assert.equal(suno.status, 410);
-    const health = await fetch('https://jaucianassitant.vercel.app/api/health', { signal: AbortSignal.timeout(20000) });
+    const health = await fetch('https://veo-jaucian.vercel.app/api/health', { signal: AbortSignal.timeout(20000) });
     const healthBody = await health.json();
     Object.assign(result, { sign_in_roles_shipped: true, owner_api_verified: true, future_target_freezing_blocked: true, suno_workflow_disabled: true, orders: ownerBody.orders.length, accounts: ownerBody.accounts.length, anonymous_access_rejected: true, historical_import_blocked: true,
         handoff_authentication_required: true, jaucian_health_status: health.status, jaucian_health: healthBody });

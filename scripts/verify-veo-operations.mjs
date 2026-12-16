@@ -63,7 +63,7 @@ try {
     const secretHeaders = { Authorization: `Bearer ${process.env.VEO_JAUCIAN_SECRET}` };
     const report = await get(`/api/workspace/handoff?tenant_id=${receipt.id}&report_date=${day}&include_operations=1`, secretHeaders);
     assert.equal(report.status, 200); assert.equal(report.body.report_version, 2); assert(report.body.teams.every(t => t.access_signature));
-    const workforceResponse = await fetch(`https://jaucianassitant.vercel.app/api/veo/workspace?tenant_id=${receipt.id}&resource=workforce&limit=8`, { headers: secretHeaders, signal: AbortSignal.timeout(90000) });
+    const workforceResponse = await fetch(`https://veo-jaucian.vercel.app/api/veo/workspace?tenant_id=${receipt.id}&resource=workforce&limit=8`, { headers: secretHeaders, signal: AbortSignal.timeout(90000) });
     const workforce = await workforceResponse.json(); assert.equal(workforceResponse.status, 200); assert.equal(workforce.tenant_id, receipt.id); assert(Array.isArray(workforce.workers));
     result.checks.authoritative_shift_reports_and_existing_bot_workforce = true;
     result.telegram_mapping = { mapped: workforce.mapped_total, unmapped: workforce.unmapped, teams: workspace.body.teams.filter(t => t.telegram_chat_id).length };

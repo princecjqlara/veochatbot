@@ -6,6 +6,8 @@ import { GET as quotas } from '../quotas/route';
 import { GET as incentives } from '../incentives/route';
 import { GET as health } from '../database-health/route';
 import { GET as archives } from '../event-archives/route';
+import { GET as archiveCleanup } from '../event-archive-cleanup/route';
+import { GET as exportQueue } from '../exports/route';
 import { GET as ads } from '../meta-ads-sync/route';
 import { GET as workspace } from '../workspace/route';
 import { GET as events } from '../workspace-events/route';
@@ -20,6 +22,7 @@ const protocol = 'veo-cron-batch-v1';
 const handlers: Record<string, (r: NextRequest) => Promise<Response>> = {
     'receipt-photos': photos, 'editor-dispatch': dispatch, 'inquiry-history': inquiries,
     quotas, incentives, 'database-health': health, 'event-archives': archives,
+    'event-archive-cleanup': archiveCleanup, exports: exportQueue,
     'meta-ads-sync': ads, workspace, 'workspace-events': events,
     'contact-identities': identities, 'contact-profiles': profiles, 'messaging-auto-tag': tags, chatbot
 };

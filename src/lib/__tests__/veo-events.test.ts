@@ -4,8 +4,10 @@ const mocks = vi.hoisted(() => ({ rpc: vi.fn(), from: vi.fn() }));
 vi.mock('@/lib/supabase', () => ({ getSupabaseAdmin: () => mocks }));
 import { processWorkspaceEvents, receiveWorkspaceEvents } from '@/lib/veo-events';
 import { veoEventReplay } from '@/lib/veo-event-context';
+import { SHARD_OWNER, SHARD_PROJECT } from '@/lib/veo-shard-history.mjs';
+import { inboxCodec } from '@/lib/veo-customer-shards.mjs';
 beforeEach(() => { vi.stubEnv('VEO_WORKSPACE_ENABLED','false'); });
-afterEach(() => { vi.resetAllMocks(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
+afterEach(() => { vi.resetAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe('durable launch-period webhook processing', () => {
     function inbound(payload: unknown, secret = 'test-secret') {
@@ -14,6 +16,41 @@ describe('durable launch-period webhook processing', () => {
             'x-hub-signature-256': 'sha256=' + createHmac('sha256', secret).update(body).digest('hex')
         } });
     }
+    it('uses the signed webhook replay path for a leased remote conversation',async()=>{
+        vi.stubEnv('VEO_WORKSPACE_ENABLED','true');
+        vi.stubEnv('VEO_CONVERSATION_ROUTING','true');
+        vi.stubEnv('FACEBOOK_APP_SECRET','test-secret');
+        vi.stubEnv('VEO_SHARD_02_SECRET_KEY','fixture');
+        vi.stubEnv('VEO_SHARD_02_PROJECT_REF',SHARD_PROJECT);
+        vi.stubEnv('VEO_SHARD_02_SUPABASE_URL','https://'+SHARD_PROJECT+'.supabase.co');
+        vi.stubEnv('VEO_SHARD_02_DATA_KEY',Buffer.alloc(32,9).toString('base64url'));
+        const lease={owner:SHARD_OWNER,tenant:'tenant',page:'page',peer:'777',seq:'1',key:'111:messaging:x',digest:'proof',attempt:1};
+        const codec=inboxCodec(lease);
+        const payload={object:'page',entry:[{id:'111',messaging:[{message:{mid:'x'}}]}]};
+        const event={p_key:lease.key,p_fb_page:'111',p_payload:payload};
+        vi.stubGlobal('fetch',vi.fn(async()=>Response.json({[codec.handle]:codec.seal(JSON.stringify(event))})));
+        const ops:string[]=[];
+        mocks.rpc.mockImplementation(async(name,args)=>{
+            if(name==='veo_conversation_queue'){
+                ops.push(args.p_op);
+                if(args.p_op==='claim')return {data:[lease]};
+                if(args.p_op==='validate')return {data:args.p_args.event.p_key===lease.key};
+                if(args.p_op==='finish')return {data:args.p_args.succeeded};
+            }
+            if(name==='veo_storage_status')return {data:{optional_work_paused:false}};
+            return {data:true};
+        });
+        const handler=vi.fn(async(req:Request)=>{
+            expect(veoEventReplay.getStore()).toBe(true);
+            expect(req.headers.get('x-hub-signature-256')).toBe(inbound(payload).headers.get('x-hub-signature-256'));
+            expect(await req.json()).toEqual(payload);
+            return new Response('');
+        });
+        expect(await processWorkspaceEvents(handler,'https://veo.test',20000,{maxEvents:1})).toBe(1);
+        expect(handler).toHaveBeenCalledOnce();
+        expect(ops).toEqual(['claim','validate','finish']);
+        expect(mocks.from).not.toHaveBeenCalled();
+    });
     it('wakes only after all chunks persist and keeps the durable acknowledgment if waking fails',async()=>{
         vi.stubEnv('FACEBOOK_APP_SECRET','test-secret');vi.spyOn(console,'warn').mockImplementation(()=>{});
         const payload={object:'page',entry:[{id:'page',messaging:[{timestamp:Date.now(),message:{mid:'wake'}}]}]};
@@ -101,6 +138,25 @@ describe('durable launch-period webhook processing', () => {
         await expect(processWorkspaceEvents(vi.fn(),'https://veo.test')).rejects.toThrow('capacity');
         expect(mocks.rpc.mock.calls.some(([name])=>name==='veo_claim_events')).toBe(false);
         expect(mocks.rpc).toHaveBeenCalledWith('veo_release_background_job',{p_job:'event-drain',p_owner:expect.any(String)});
+    });
+    it('backs off persistent failures and only records known categories', async () => {
+        vi.stubEnv('FACEBOOK_APP_SECRET', 'test-secret');
+        const now = Date.now();
+        vi.spyOn(Date, 'now').mockReturnValue(now);
+        mocks.rpc.mockResolvedValueOnce({ data: ['state', 'private'].map(stage => ({
+            event_key: stage, attempts: 390, payload: { stage }
+        })) }).mockResolvedValue({ data: [] });
+        const writes: any[] = [];
+        mocks.from.mockImplementation(() => {
+            const q: any = { update: (value: any) => { writes.push(value); return q; }, eq: () => q,
+                then: (done: any) => Promise.resolve({ error: null }).then(done) };
+            return q;
+        });
+        await processWorkspaceEvents(async request => new Response('', {
+            status: 500, headers: { 'x-veo-failure-stage': (await request.json()).stage }
+        }), 'https://veo.test');
+        expect(writes.map(w => w.last_error).sort()).toEqual(['Event processing returned 500', 'Event processing returned 500 at state']);
+        for (const w of writes) expect(Date.parse(w.next_attempt_at) - now).toBe(6 * 3600000);
     });
     it('retains failed events for retry while committing successful events and fences acknowledgments by attempt', async () => {
         vi.stubEnv('FACEBOOK_APP_SECRET', 'test-secret');

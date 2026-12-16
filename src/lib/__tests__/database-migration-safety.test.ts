@@ -78,6 +78,16 @@ describe('VeoBot database migration safeguards', () => {
    expect((await db.query<any>("SELECT has_function_privilege('anon','public.get_ad_calendar_report(uuid[],timestamptz,timestamptz,text)','EXECUTE') AS allowed")).rows[0].allowed).toBe(false);
    expect((await db.query<any>("SELECT has_function_privilege('anon','public.get_contact_finance_records(uuid,uuid)','EXECUTE') AS allowed")).rows[0].allowed).toBe(false);
    expect((await db.query<any>("SELECT has_function_privilege('anon','public.get_automation_page_scope()','EXECUTE') AS allowed")).rows[0].allowed).toBe(false);
+   for (const role of ['anon','authenticated']) {
+    const access = await db.query<any>(`SELECT relrowsecurity,
+      has_table_privilege($1::name,oid,'SELECT,INSERT,UPDATE,DELETE') allowed
+      FROM pg_class WHERE oid IN ('public.page_activity_history'::regclass,'public.page_sync_leases'::regclass)`,[role]);
+    expect(access.rows).toEqual(Array(2).fill({relrowsecurity:true,allowed:false}));
+    const leases = await db.query<any>(`SELECT
+        has_function_privilege($1::name,'public.acquire_page_sync_lease(uuid,text,integer)','EXECUTE') acquire,
+        has_function_privilege($1::name,'public.release_page_sync_lease(uuid,text)','EXECUTE') release`,[role]);
+    expect(leases.rows[0]).toEqual({acquire:false,release:false});
+   }
    const own='00000000-0000-4000-8000-000000000001',other='00000000-0000-4000-8000-000000000002';
    await db.query("INSERT INTO pages(id,fb_page_id,name,access_token,automation_app_id) VALUES($1,'111','Owned','test','veo'),($2,'222','Preserved','test','tokko')",[own,other]);
    await db.exec("INSERT INTO app_private.veobot_runtime_policy VALUES(true,'veo',true)");

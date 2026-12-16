@@ -62,13 +62,13 @@ describe('chatbot follow-up scheduling', () => {
         )).toBe('2026-09-22T01:00:00.000Z');
     });
 
-    it('uses HUMAN_AGENT only before the guarded seven-day boundary', () => {
+    it('never sends automated messages using the manual support tag', () => {
         const anchor = '2026-09-21T02:00:00.000Z';
         expect(getAutomatedFollowUpMessagingType(
             'human_agent',
             anchor,
             new Date('2026-09-28T01:58:59.999Z')
-        )).toBe('HUMAN_AGENT');
+        )).toBeNull();
         expect(getAutomatedFollowUpMessagingType(
             'human_agent',
             anchor,
@@ -76,7 +76,7 @@ describe('chatbot follow-up scheduling', () => {
         )).toBeNull();
     });
 
-    it('creates quick RESPONSE jobs and direct best-time Human Agent jobs', async () => {
+    it('creates quick RESPONSE jobs and best-time staff drafts', async () => {
         const inserted: Array<Record<string, unknown>> = [];
         const chain: any = {
             update: vi.fn(() => chain),
@@ -112,7 +112,7 @@ describe('chatbot follow-up scheduling', () => {
         })).resolves.toBe(4);
 
         expect(inserted.map((job) => job.schedule_type)).toEqual([
-            'response', 'response', 'human_agent', 'human_agent'
+            'response', 'response', 'manual_human_agent', 'manual_human_agent'
         ]);
         expect(inserted[0].due_at).toBe('2026-09-21T02:10:00.000Z');
         expect(inserted[2].due_at).toBe('2026-09-22T01:00:00.000Z');
@@ -194,7 +194,7 @@ describe('chatbot follow-up scheduling', () => {
         expect(from).not.toHaveBeenCalled();
     });
 
-    it('sends a due day 2-7 job as ordered split HUMAN_AGENT bubbles', async () => {
+    it('converts a legacy automatic day 2-7 job to a staff draft without sending', async () => {
         vi.clearAllMocks();
         const conversationHistory = [{
             id: 'message-1',
@@ -209,9 +209,6 @@ describe('chatbot follow-up scheduling', () => {
             personalization_basis: 'Premium haircut next Friday',
             media_document_id: null
         });
-        mocks.sendMessage
-            .mockResolvedValueOnce({ message_id: 'mid-1' })
-            .mockResolvedValueOnce({ message_id: 'mid-2' });
         mocks.recordOutboundMessageEvent.mockResolvedValue(undefined);
         const updates: Array<Record<string, unknown>> = [];
         const dueJob = {
@@ -268,23 +265,8 @@ describe('chatbot follow-up scheduling', () => {
             now: new Date('2026-09-22T01:00:00.000Z')
         });
 
-        expect(result, JSON.stringify(updates)).toMatchObject({ checked: 1, sent: 1, readyManual: 0 });
-        expect(mocks.sendMessage).toHaveBeenNthCalledWith(
-            1,
-            'fb-page-1',
-            'token',
-            'psid-1',
-            'Personalized Human Agent follow-up',
-            'HUMAN_AGENT'
-        );
-        expect(mocks.sendMessage).toHaveBeenNthCalledWith(
-            2,
-            'fb-page-1',
-            'token',
-            'psid-1',
-            'Would Friday work?',
-            'HUMAN_AGENT'
-        );
+        expect(result, JSON.stringify(updates)).toMatchObject({ checked: 1, sent: 0, readyManual: 1 });
+        expect(mocks.sendMessage).not.toHaveBeenCalled();
         expect(mocks.getConversationForPsid).toHaveBeenCalledWith(
             'fb-page-1',
             'psid-1',
@@ -297,23 +279,10 @@ describe('chatbot follow-up scheduling', () => {
             missingDetails: ['Mobile number']
         }));
         expect(mocks.generateChatbotFollowUp.mock.calls[0][0]).not.toHaveProperty('fallbackMessage');
-        expect(mocks.recordOutboundMessageEvent).toHaveBeenCalledWith(
-            supabase,
-            expect.objectContaining({
-                sourceName: 'AI Chatbot day 2-7 follow-up (1/2)',
-                messageKind: 'HUMAN_AGENT'
-            })
-        );
-        expect(mocks.recordOutboundMessageEvent).toHaveBeenLastCalledWith(
-            supabase,
-            expect.objectContaining({
-                sourceName: 'AI Chatbot day 2-7 follow-up (2/2)',
-                messageKind: 'HUMAN_AGENT'
-            })
-        );
+        expect(mocks.recordOutboundMessageEvent).not.toHaveBeenCalled();
         expect(updates).toContainEqual(expect.objectContaining({
-            status: 'sent',
-            message_id: 'mid-2',
+            status: 'ready_manual',
+            schedule_type: 'manual_human_agent',
             message_text: 'Personalized Human Agent follow-up\n\nWould Friday work?'
         }));
     });
@@ -324,7 +293,7 @@ describe('follow-up lead-stage checks', () => {
         const updates: Array<{ table: string; payload: any }> = [];
         const cancellations: Array<{ filters: Record<string, unknown> }> = [];
         const job = { id: 'job-1', page_id: 'page-1', contact_id: 'contact-1',
-            anchor_inbound_at: '2026-10-06T00:00:00Z', schedule_type: 'human_agent', sequence_index: 0, attempt_count: 0 };
+            anchor_inbound_at: '2026-10-06T00:00:00Z', schedule_type: 'response', sequence_index: 0, attempt_count: 0 };
         let stage = 'engaged';
         let source = 'chatbot';
         let jobStatus = 'processing';
@@ -365,7 +334,7 @@ describe('follow-up lead-stage checks', () => {
             { id: 'lead-1', message: `Lead stage set to ${stage}`, from: { id: 'fb-page' }, created_time: '2026-10-06T02:00:00Z' },
             { message: 'I need a video', from: { id: 'customer' } }
         ] } });
-        const result = await processDueChatbotFollowUps({ supabase, now: new Date('2026-10-07T00:00:00Z') });
+        const result = await processDueChatbotFollowUps({ supabase, now: new Date('2026-10-06T23:00:00Z') });
         expect(result).toMatchObject({ sent: 0, cancelled: 1 });
         expect(mocks.generateChatbotFollowUp).not.toHaveBeenCalled();
         expect(mocks.sendMessage).not.toHaveBeenCalled();
@@ -378,7 +347,7 @@ describe('follow-up lead-stage checks', () => {
         const { supabase, handoff } = fixture();
         mocks.getConversationForPsid.mockResolvedValue({ messages: { data: [{ message: 'I need a video', from: { id: 'customer' } }] } });
         mocks.generateChatbotFollowUp.mockImplementation(async () => { handoff(); return { message: 'A follow-up', messages: ['A follow-up'] }; });
-        const result = await processDueChatbotFollowUps({ supabase, now: new Date('2026-10-07T00:00:00Z') });
+        const result = await processDueChatbotFollowUps({ supabase, now: new Date('2026-10-06T23:00:00Z') });
         expect(result).toMatchObject({ sent: 0, cancelled: 1 });
         expect(mocks.sendMessage).not.toHaveBeenCalled();
     });
@@ -391,7 +360,7 @@ describe('follow-up lead-stage checks', () => {
                 tags: { data: [{ name: 'source:mobile' }] } },
             { message: 'I need a video', from: { id: 'customer' } }
         ] } });
-        const result = await processDueChatbotFollowUps({ supabase, now: new Date('2026-10-07T00:00:00Z') });
+        const result = await processDueChatbotFollowUps({ supabase, now: new Date('2026-10-06T23:00:00Z') });
         expect(result).toMatchObject({ sent: 0, cancelled: 1 });
         expect(mocks.generateChatbotFollowUp).not.toHaveBeenCalled();
         expect(mocks.sendMessage).not.toHaveBeenCalled();
@@ -406,7 +375,7 @@ describe('follow-up lead-stage checks', () => {
         const { supabase, close } = fixture();
         mocks.getConversationForPsid.mockResolvedValue({ messages: { data: [{ message: 'I need a video', from: { id: 'customer' } }] } });
         mocks.generateChatbotFollowUp.mockImplementation(async () => { close(); return { message: 'A follow-up', messages: ['A follow-up'] }; });
-        const result = await processDueChatbotFollowUps({ supabase, now: new Date('2026-10-07T00:00:00Z') });
+        const result = await processDueChatbotFollowUps({ supabase, now: new Date('2026-10-06T23:00:00Z') });
         expect(result).toMatchObject({ sent: 0, cancelled: 1 });
         expect(mocks.sendMessage).not.toHaveBeenCalled();
     });
@@ -414,7 +383,7 @@ describe('follow-up lead-stage checks', () => {
     it('does not send when a state lookup fails', async () => {
         vi.clearAllMocks();
         const { supabase } = fixture({ lookupError: true });
-        const result = await processDueChatbotFollowUps({ supabase, now: new Date('2026-10-07T00:00:00Z') });
+        const result = await processDueChatbotFollowUps({ supabase, now: new Date('2026-10-06T23:00:00Z') });
         expect(result).toMatchObject({ sent: 0, failed: 1 });
         expect(mocks.sendMessage).not.toHaveBeenCalled();
     });
@@ -432,7 +401,7 @@ describe('follow-up lead-stage checks', () => {
         mocks.generateChatbotFollowUp.mockResolvedValue({ message: 'A restaurant video follow-up', messages: ['A restaurant video follow-up'] });
         mocks.sendMessage.mockResolvedValue({ message_id: 'follow-up-sent' });
         try {
-            const result = await processDueChatbotFollowUps({ supabase, now: new Date('2026-10-07T00:00:00Z') });
+            const result = await processDueChatbotFollowUps({ supabase, now: new Date('2026-10-06T23:00:00Z') });
             expect(result).toMatchObject({ sent: 1, failed: 0 });
             expect(mocks.generateChatbotFollowUp).toHaveBeenCalledWith(expect.objectContaining({
                 history: expect.arrayContaining([expect.objectContaining({ id: 'customer-request', message: 'I need a restaurant video' })])
@@ -451,7 +420,7 @@ describe('follow-up lead-stage checks', () => {
             mocks.getConversationForPsid.mockResolvedValue({ messages: { data: [{ message: 'Lead stage set to Qualified', from: { id: 'fb-page' } }] } });
             return { message: 'Follow-up', messages: ['Follow-up'] };
         });
-        const result = await processDueChatbotFollowUps({ supabase, now: new Date('2026-10-07T00:00:00Z') });
+        const result = await processDueChatbotFollowUps({ supabase, now: new Date('2026-10-06T23:00:00Z') });
         expect(result).toMatchObject({ sent: 0, cancelled: 1 });
         expect(mocks.sendMessage).not.toHaveBeenCalled();
         expect(updates).toContainEqual({ table: 'chatbot_contact_states', payload: expect.objectContaining({ status: 'stopped', stop_reason: 'qualified' }) });
@@ -463,7 +432,7 @@ describe('follow-up lead-stage checks', () => {
         mocks.getConversationForPsid.mockResolvedValue({ messages: { data: [{ message: 'I need a video', from: { id: 'customer' } }] } });
         mocks.generateChatbotFollowUp.mockResolvedValue({ message: 'First\n\nSecond', messages: ['First', 'Second'] });
         mocks.sendMessage.mockImplementationOnce(async () => { close(); return { message_id: 'sent-first' }; });
-        const result = await processDueChatbotFollowUps({ supabase, now: new Date('2026-10-07T00:00:00Z') });
+        const result = await processDueChatbotFollowUps({ supabase, now: new Date('2026-10-06T23:00:00Z') });
         expect(result).toMatchObject({ sent: 0, cancelled: 1 });
         expect(mocks.sendMessage).toHaveBeenCalledTimes(1);
     });
@@ -474,7 +443,7 @@ describe('follow-up lead-stage checks', () => {
         mocks.getConversationForPsid.mockResolvedValue({ messages: { data: [{ message: 'I need a video', from: { id: 'customer' } }] } });
         mocks.generateChatbotFollowUp.mockResolvedValue({ message: 'First\n\nSecond', messages: ['First', 'Second'] });
         mocks.sendMessage.mockResolvedValueOnce({ message_id: 'sent-first' }).mockRejectedValueOnce(new Error('Delivery failed'));
-        const result = await processDueChatbotFollowUps({ supabase, now: new Date('2026-10-07T00:00:00Z') });
+        const result = await processDueChatbotFollowUps({ supabase, now: new Date('2026-10-06T23:00:00Z') });
         expect(result).toMatchObject({ sent: 0, failed: 1 });
         expect(updates).toContainEqual({ table: 'chatbot_follow_up_jobs', payload: expect.objectContaining({ status: 'failed', message_id: 'sent-first' }) });
     });
@@ -484,7 +453,7 @@ describe('follow-up lead-stage checks', () => {
         const { supabase, cancel } = fixture();
         mocks.getConversationForPsid.mockResolvedValue({ messages: { data: [{ message: 'I need a video', from: { id: 'customer' } }] } });
         mocks.generateChatbotFollowUp.mockImplementationOnce(async () => { cancel(); return { message: 'Reminder', messages: ['Reminder'] }; });
-        const result = await processDueChatbotFollowUps({ supabase, now: new Date('2026-10-07T00:00:00Z') });
+        const result = await processDueChatbotFollowUps({ supabase, now: new Date('2026-10-06T23:00:00Z') });
         expect(result).toMatchObject({ sent: 0, cancelled: 1 });
         expect(mocks.sendMessage).not.toHaveBeenCalled();
     });

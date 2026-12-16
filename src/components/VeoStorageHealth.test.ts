@@ -6,13 +6,29 @@ const auth = vi.hoisted(() => ({ id: 'owner', role: 'owner' }));
 vi.mock('next-auth/react', () => ({ useSession: () => ({ data: { user: auth } }) }));
 import Health from './VeoStorageHealth';
 let view: ReactTestRenderer;
-afterEach(async () => { if (view) await act(async () => view.unmount());auth.id='owner';vi.unstubAllGlobals();vi.useRealTimers(); });
+afterEach(async () => { if (view) await act(async () => view.unmount());auth.id='owner';auth.role='owner';vi.unstubAllGlobals();vi.useRealTimers(); });
+it('does not poll owner-only database health from non-owner sessions', async () => {
+    auth.role='manager';
+    const fetcher=vi.fn(); vi.stubGlobal('fetch',fetcher);
+    await act(async()=>{view=create(createElement(Health));});
+    expect(view.toJSON()).toBeNull();
+    expect(fetcher).not.toHaveBeenCalled();
+});
 it('keeps a healthy compact check quiet while making critical or stale storage visible', async () => {
     let healthy = true;vi.stubGlobal('fetch', vi.fn(async () => Response.json({ status: healthy ? 'healthy' : 'critical', maintenance_healthy: true, metrics_fresh: healthy, resource_metrics_fresh: true, resource_pressure: false, optional_work_paused: !healthy, database_bytes: 89000000, database_budget_bytes: 500000000, disk_size_bytes: 2000000000, disk_available_bytes: healthy ? 1500000000 : 200000000 })));
     await act(async () => { view = create(createElement(Health, { compact: true })); });expect(view.toJSON()).toBeNull();
     healthy = false;await act(async () => view.update(createElement(Health, { compact: false })));
     await act(async () => view.root.findByType('button').props.onClick());
     const text = JSON.stringify(view.toJSON());expect(text).toContain('needs attention');expect(text).toContain('paused');expect(text).toContain('stale');
+});
+it.each([true,false])('shows a compact capacity warning even on healthy Core when owner freshness is %s',async fresh=>{
+    const core={remaining_bytes:65000000,full_days:2,stress_daily_bytes:28687258,week_at_risk:true};
+    const growth={core,owner_fresh:fresh,pause_imports:true,owner:fresh?{...core,database_bytes:288000000,disk_available_bytes:1200000000}:null};
+    vi.stubGlobal('fetch',vi.fn(async()=>Response.json({status:'healthy',maintenance_healthy:true,metrics_fresh:true,resource_metrics_fresh:true,growth})));
+    await act(async()=>{view=create(createElement(Health,{compact:true}));});
+    const text=JSON.stringify(view.toJSON());
+    expect(text).toContain('Historical imports are paused');
+    expect(text).toContain(fresh?'288.0 MB':'Database 2 measurements are unavailable');
 });
 it('shows memory pressure even when disk and cleanup are healthy', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ status: 'healthy', metrics_fresh: true, maintenance_healthy: true,
@@ -32,7 +48,8 @@ it('shares one health request and timer across ten widgets including simultaneou
     expect(fetcher).toHaveBeenCalledOnce();expect(view.root.findAllByType('section')).toHaveLength(10);
     await act(async()=>{view.root.findAllByType('button').forEach(button=>button.props.onClick());});
     expect(fetcher).toHaveBeenCalledTimes(2);
-    await act(async()=>{await vi.advanceTimersByTimeAsync(60000);});expect(fetcher).toHaveBeenCalledTimes(3);
+    await act(async()=>{await vi.advanceTimersByTimeAsync(60000);});expect(fetcher).toHaveBeenCalledTimes(2);
+    await act(async()=>{await vi.advanceTimersByTimeAsync(120000);});expect(fetcher).toHaveBeenCalledTimes(3);
 });
 
 it('does not deliver the previous account response after the session changes', async () => {

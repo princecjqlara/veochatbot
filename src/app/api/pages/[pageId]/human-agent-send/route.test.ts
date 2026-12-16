@@ -51,6 +51,8 @@ describe('manual Human Agent reply', () => {
         vi.clearAllMocks();
         mocks.getSessionFromRequest.mockResolvedValue({ user: { id: 'user-1', name: 'Agent' } });
         const tables: Record<string, ReturnType<typeof makeQuery>> = {
+            chatbot_follow_up_jobs: makeQuery({ data: { id: 'draft', status: 'ready_manual', anchor_inbound_at: lastInbound } }),
+            chatbot_contact_states: makeQuery({ data: { status: 'active' } }),
             user_pages: makeQuery({ data: { page_id: 'page-1' }, error: null }),
             pages: makeQuery({ data: { fb_page_id: 'fb-page-1', access_token: 'token' }, error: null }),
             contacts: makeQuery({ data: { id: 'contact-1', psid: 'psid-1', name: 'Customer', last_inbound_at: lastInbound }, error: null })
@@ -67,6 +69,17 @@ describe('manual Human Agent reply', () => {
         mocks.recordOutboundMessageEvent.mockResolvedValue(undefined);
         mocks.recordPageActivity.mockResolvedValue(true);
         mocks.stopChatbotForManualReply.mockResolvedValue({ status: 'active', collected_details: {} });
+    });
+
+    it('blocks a draft written before a newer customer reply', async () => {
+        mocks.getConversationForPsid.mockResolvedValue({
+            messages: { data: [{ from: { id: 'psid-1' }, created_time: new Date(Date.now() - 60_000).toISOString() }] }
+        });
+        const response = await POST(request({ contactId: 'contact-1', text: 'Old draft', followUpJobId: 'draft' }),
+            { params: Promise.resolve({ pageId: 'page-1' }) });
+        expect(response.status).toBe(409);
+        expect(mocks.stopChatbotForManualReply).not.toHaveBeenCalled();
+        expect(mocks.sendMessage).not.toHaveBeenCalled();
     });
 
     it('rejects a contact whose most recent customer message is outside 7 days', async () => {

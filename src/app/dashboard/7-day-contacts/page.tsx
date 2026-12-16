@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSession } from 'next-auth/react';
+import { getManualReplyMessagingType } from '@/lib/human-agent-window';
 import { loadTagOptions } from '@/lib/load-tag-options';
 import { startAdaptivePolling } from '@/lib/adaptive-polling';
 import { CheckSquare, Clock3, RefreshCw, Search, Send, Paperclip, X } from 'lucide-react';
@@ -18,7 +19,6 @@ import type { Contact, Page, PaginatedResponse, Tag } from '@/types';
 
 type PreparedUpload = { path: string; token: string; type: 'image' | 'video' | 'audio' | 'file'; bucket: string };
 type ContactSort = 'expiring' | 'latest' | 'name_asc' | 'name_desc';
-type SendProgress = { completed: number; total: number } | null;
 type SendResult = {
     message?: string;
     partial?: boolean;
@@ -32,7 +32,6 @@ type HumanAgentDraft = {
     contact: Contact;
 };
 
-const BULK_SEND_CONCURRENCY = 4;
 
 function formatRemaining(lastInboundAt: string | null | undefined, now: number): string {
     if (!lastInboundAt) return 'No customer message';
@@ -108,22 +107,19 @@ export default function SevenDayContactsPage() {
     const [sort, setSort] = useState<ContactSort>('expiring');
     const [listPage, setListPage] = useState(1);
     const [total, setTotal] = useState(0);
-    const [selectedContacts, setSelectedContacts] = useState<Record<string, Contact>>({});
+    const [selectedContact, setSelectedContact] = useState<Contact | null>(null);
     const [partialDeliveries, setPartialDeliveries] = useState<Record<string, ManualReplyRetryState>>({});
     const [humanAgentDrafts, setHumanAgentDrafts] = useState<HumanAgentDraft[]>([]);
-    const [selectedDraftJobs, setSelectedDraftJobs] = useState<Record<string, string>>({});
+    const [draftJobId, setDraftJobId] = useState<string>();
     const [text, setText] = useState('');
     const [files, setFiles] = useState<File[]>([]);
     const [now, setNow] = useState(Date.now());
     const [loading, setLoading] = useState(false);
     const [sending, setSending] = useState(false);
-    const [sendProgress, setSendProgress] = useState<SendProgress>(null);
-    const [selectingAll, setSelectingAll] = useState(false);
-    const [allMatchingSelected, setAllMatchingSelected] = useState(false);
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
     const [refreshKey, setRefreshKey] = useState(0);
-    const selectAllRequestRef = useRef(0);
+    const deliveryInFlight = useRef(false);
 
     useEffect(() => {
         const controller = new AbortController();
@@ -184,110 +180,28 @@ export default function SevenDayContactsPage() {
     }, [pageId, refreshKey, canReviewDrafts]);
 
     const loadHumanAgentDraft = useCallback((draft: HumanAgentDraft) => {
-        setSelectedContacts({ [draft.contact.id]: draft.contact });
-        setSelectedDraftJobs({ [draft.contact.id]: draft.id });
-        setAllMatchingSelected(false);
+        setSelectedContact(draft.contact);
+        setDraftJobId(draft.id);
         setText(draft.message_text);
         setFiles([]);
         setError('');
         setNotice('Draft loaded. Review it, then click Send staff reply.');
     }, []);
 
-    const selectedContactList = Object.values(selectedContacts);
-    const allVisibleSelected = contacts.length > 0 && contacts.every((contact) => selectedContacts[contact.id]);
-
-    const toggleContact = useCallback((contact: Contact) => {
-        setAllMatchingSelected(false);
-        const next = { ...selectedContacts };
-        if (next[contact.id]) {
-            delete next[contact.id];
-            setSelectedDraftJobs((current) => {
-                const updated = { ...current };
-                delete updated[contact.id];
-                return updated;
-            });
-        } else {
-            next[contact.id] = contact;
-        }
-        setSelectedContacts(next);
-        setError('');
-        setNotice('');
-    }, [selectedContacts]);
-
-    const toggleVisibleContacts = useCallback(() => {
-        setAllMatchingSelected(false);
-        const next = { ...selectedContacts };
-        if (contacts.every((contact) => next[contact.id])) {
-            for (const contact of contacts) delete next[contact.id];
-        } else {
-            for (const contact of contacts) next[contact.id] = contact;
-        }
-        setSelectedContacts(next);
-    }, [contacts, selectedContacts]);
-
     const clearSelection = useCallback(() => {
-        setSelectedContacts({});
-        setSelectedDraftJobs({});
-        setAllMatchingSelected(false);
+        setSelectedContact(null);
+        setDraftJobId(undefined);
+        setText('');
+        setFiles([]);
+        setNotice('');
     }, []);
 
-    useEffect(() => {
-        selectAllRequestRef.current += 1;
-        setAllMatchingSelected(false);
-        setSelectingAll(false);
-    }, [pageId, debouncedSearch, includeTagIds, excludeTagIds, sort]);
-
-    const selectAllMatchingContacts = useCallback(async () => {
-        if (!pageId || selectingAll || sending) return;
-        if (allMatchingSelected) {
-            clearSelection();
-            return;
-        }
-
-        const requestId = ++selectAllRequestRef.current;
-        setSelectingAll(true);
+    function chooseContact(contact: Contact) {
+        if (deliveryInFlight.current || selectedContact?.id === contact.id) return;
+        clearSelection();
         setError('');
-        setNotice('');
-        try {
-            const selected: Record<string, Contact> = {};
-            const pageSize = 1000;
-            let pageNumber = 1;
-
-            while (true) {
-                const params = new URLSearchParams({
-                    page: String(pageNumber),
-                    pageSize: String(pageSize),
-                    humanAgentWindow: 'true',
-                    sort,
-                    includeCount: 'false',
-                    includeTags: 'false',
-                    ...(debouncedSearch ? { search: debouncedSearch } : {}),
-                    ...(includeTagIds.length ? { tagIds: includeTagIds.join(',') } : {}),
-                    ...(excludeTagIds.length ? { excludeTagIds: excludeTagIds.join(',') } : {})
-                });
-                const response = await fetch(`/api/pages/${encodeURIComponent(pageId)}/contacts?${params}`);
-                const data = await response.json();
-                if (!response.ok) throw new Error(data.message || 'Could not select all matching contacts.');
-                if (selectAllRequestRef.current !== requestId) return;
-
-                const items: Contact[] = data.items || [];
-                for (const contact of items) selected[contact.id] = contact;
-                if (items.length < pageSize) break;
-                pageNumber += 1;
-            }
-
-            if (selectAllRequestRef.current !== requestId) return;
-            setSelectedContacts(selected);
-            setAllMatchingSelected(true);
-            setNotice(`Selected all ${Object.keys(selected).length.toLocaleString()} matching contacts for bulk sending.`);
-        } catch (selectionError) {
-            if (selectAllRequestRef.current === requestId) {
-                setError(selectionError instanceof Error ? selectionError.message : 'Could not select all matching contacts.');
-            }
-        } finally {
-            if (selectAllRequestRef.current === requestId) setSelectingAll(false);
-        }
-    }, [allMatchingSelected, clearSelection, debouncedSearch, excludeTagIds, includeTagIds, pageId, selectingAll, sending, sort]);
+        setSelectedContact(contact);
+    }
 
     useEffect(() => {
         if (!pageId) return;
@@ -310,17 +224,8 @@ export default function SevenDayContactsPage() {
                 const refreshedContacts = data.items || [];
                 setContacts((current) => areContactListsEquivalent(current, refreshedContacts) ? current : refreshedContacts);
                 setTotal(data.total || 0);
-                setSelectedContacts((current) => {
-                    const next = { ...current };
-                    let changed = false;
-                    for (const contact of refreshedContacts) {
-                        if (next[contact.id] && !areContactsEquivalent(next[contact.id], contact)) {
-                            next[contact.id] = contact;
-                            changed = true;
-                        }
-                    }
-                    return changed ? next : current;
-                });
+                setSelectedContact(current => current
+                    ? refreshedContacts.find((item: Contact) => item.id === current.id) || current : null);
                 setError('');
             })
             .catch((fetchError) => { if (fetchError.name !== 'AbortError') setError(fetchError.message); })
@@ -329,21 +234,11 @@ export default function SevenDayContactsPage() {
     }, [pageId, listPage, debouncedSearch, includeTagIds, excludeTagIds, sort, refreshKey]);
 
     useEffect(() => {
-        const next = Object.fromEntries(Object.entries(selectedContacts).filter(([, contact]) => {
-            if (!contact.last_inbound_at) return false;
-            const expiresAt = new Date(contact.last_inbound_at).getTime() + 7 * 24 * 60 * 60 * 1000;
-            return expiresAt > now + 60 * 1000;
-        }));
-        if (Object.keys(next).length === selectedContactList.length) return;
-        setSelectedContacts(next);
-        setAllMatchingSelected(false);
-    }, [now, selectedContactList.length, selectedContacts]);
-
-    useEffect(() => {
-        if (allMatchingSelected && selectedContactList.length !== total) {
-            setAllMatchingSelected(false);
+        if (selectedContact && !getManualReplyMessagingType(selectedContact.last_inbound_at, new Date(now))) {
+            clearSelection();
+            setNotice('This reply window has closed. Wait for a new customer message.');
         }
-    }, [allMatchingSelected, selectedContactList.length, total]);
+    }, [now, selectedContact, clearSelection]);
 
     function addMediaFiles(selectedFiles: FileList | null) {
         const additions = Array.from(selectedFiles || []);
@@ -356,11 +251,16 @@ export default function SevenDayContactsPage() {
         setError('');
     }
 
-    async function sendBulkReply() {
-        if (!pageId || selectedContactList.length === 0 || (!text.trim() && files.length === 0) || sending) return;
-        const recipients = [...selectedContactList];
+    async function sendReply() {
+        if (!pageId || !selectedContact || (!text.trim() && files.length === 0) || deliveryInFlight.current) return;
+        const contact = selectedContact;
+        if (!getManualReplyMessagingType(contact.last_inbound_at)) {
+            clearSelection();
+            setError('The reply window has closed.');
+            return;
+        }
+        deliveryInFlight.current = true;
         setSending(true);
-        setSendProgress({ completed: 0, total: recipients.length });
         setError('');
         setNotice('');
         try {
@@ -390,95 +290,34 @@ export default function SevenDayContactsPage() {
                 return { path: prepared.path, type: prepared.type, partId: `media:${index}` };
             }));
 
-            const successes = new Set<string>();
-            const failures: Array<{ contact: Contact; message: string }> = [];
-            const nextPartialDeliveries = { ...partialDeliveries };
-            let nextIndex = 0;
-            let completed = 0;
-
-            async function worker() {
-                while (nextIndex < recipients.length) {
-                    const contact = recipients[nextIndex++];
-                    try {
-                        const alreadySent = getSentPartsForRetry(
-                            nextPartialDeliveries[contact.id],
-                            replyFingerprint
-                        );
-                        if (nextPartialDeliveries[contact.id]?.fingerprint !== replyFingerprint) {
-                            delete nextPartialDeliveries[contact.id];
-                        }
-                        const pendingText = alreadySent.has('text') ? '' : text.trim();
-                        const pendingMediaItems = preparedMedia.filter((item) => !alreadySent.has(item.partId));
-                        if (!pendingText && pendingMediaItems.length === 0) {
-                            successes.add(contact.id);
-                            delete nextPartialDeliveries[contact.id];
-                            continue;
-                        }
-                        const response = await fetch(`/api/pages/${encodeURIComponent(pageId)}/human-agent-send`, {
-                            method: 'POST', headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                                contactId: contact.id,
-                                text: pendingText,
-                                mediaItems: pendingMediaItems,
-                                followUpJobId: selectedDraftJobs[contact.id] || undefined
-                            })
-                        });
-                        const result = await response.json() as SendResult;
-                        if (!response.ok) {
-                            const sentParts = mergeSentParts(
-                                alreadySent,
-                                (result.sent || []).map((item) => item.partId || item.kind)
-                            );
-                            if (sentParts.length > 0) {
-                                nextPartialDeliveries[contact.id] = {
-                                    fingerprint: replyFingerprint,
-                                    sentParts
-                                };
-                            }
-                            throw new Error(result.message || 'Messenger did not confirm the send.');
-                        }
-                        successes.add(contact.id);
-                        delete nextPartialDeliveries[contact.id];
-                    } catch (sendError) {
-                        failures.push({
-                            contact,
-                            message: sendError instanceof Error ? sendError.message : 'Messenger did not confirm the send.'
-                        });
-                    } finally {
-                        completed += 1;
-                        setSendProgress({ completed, total: recipients.length });
-                    }
+            const alreadySent = getSentPartsForRetry(partialDeliveries[contact.id], replyFingerprint);
+            const pendingText = alreadySent.has('text') ? '' : text.trim();
+            const pendingMediaItems = preparedMedia.filter(item => !alreadySent.has(item.partId));
+            if (pendingText || pendingMediaItems.length) {
+                const response = await fetch(`/api/pages/${encodeURIComponent(pageId)}/human-agent-send`, {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ contactId: contact.id, text: pendingText, mediaItems: pendingMediaItems, followUpJobId: draftJobId })
+                });
+                const result = await response.json() as SendResult;
+                if (!response.ok) {
+                    const sentParts = mergeSentParts(alreadySent, (result.sent || []).map(item => item.partId || item.kind));
+                    setPartialDeliveries(current => ({ ...current, [contact.id]: { fingerprint: replyFingerprint, sentParts } }));
+                    throw new Error(result.message || 'Messenger did not confirm the send.');
                 }
             }
-
-            await Promise.all(Array.from(
-                { length: Math.min(BULK_SEND_CONCURRENCY, recipients.length) },
-                () => worker()
-            ));
-
-            setPartialDeliveries(nextPartialDeliveries);
-            setSelectedContacts((current) => Object.fromEntries(
-                Object.entries(current).filter(([contactId]) => !successes.has(contactId))
-            ));
-            setSelectedDraftJobs((current) => Object.fromEntries(
-                Object.entries(current).filter(([contactId]) => !successes.has(contactId))
-            ));
-            setAllMatchingSelected(false);
-            if (failures.length === 0) {
-                setNotice(`Sent successfully to all ${successes.size.toLocaleString()} selected contacts.`);
-                setText('');
-                setFiles([]);
-            } else {
-                const firstFailure = failures[0];
-                setNotice(successes.size > 0 ? `Sent successfully to ${successes.size.toLocaleString()} of ${recipients.length.toLocaleString()} selected contacts.` : 'No messages were confirmed sent.');
-                setError(`${failures.length.toLocaleString()} failed and remain selected. ${firstFailure.contact.name || 'Unnamed contact'}: ${firstFailure.message}`);
-            }
+            setPartialDeliveries(current => {
+                const next = { ...current };
+                delete next[contact.id];
+                return next;
+            });
+            clearSelection();
+            setNotice('Staff reply sent.');
             refreshContacts();
         } catch (sendError) {
-            setError(sendError instanceof Error ? sendError.message : 'Could not send the bulk reply.');
+            setError(sendError instanceof Error ? sendError.message : 'Could not send the reply.');
         } finally {
             setSending(false);
-            setSendProgress(null);
+            deliveryInFlight.current = false;
         }
     }
 
@@ -495,7 +334,7 @@ export default function SevenDayContactsPage() {
             </div>
 
             <p className="border border-black bg-[#f5f5f5] p-3 text-sm">
-                Sends the same staff reply to all selected eligible contacts. Each contact is rechecked against Meta&apos;s 7-day window immediately before delivery, and Meta must approve Human Agent access for the connected app.
+                Reply to one customer at a time. After 24 hours, only a staff member may answer an unresolved inquiry. No promotions. After seven days, wait for a new customer message.
             </p>
 
             {humanAgentDrafts.length > 0 && (
@@ -513,7 +352,7 @@ export default function SevenDayContactsPage() {
                                     {draft.media && <p className="text-xs font-semibold mt-2">Attached by RAG: {draft.media.title} ({draft.media.media_type})</p>}
                                 </div>
                                 <button type="button" onClick={() => loadHumanAgentDraft(draft)} disabled={sending} className="border border-black bg-black text-white px-3 py-2 text-sm disabled:opacity-50">
-                                    Review and send
+                                    Review draft
                                 </button>
                             </div>
                         ))}
@@ -523,7 +362,7 @@ export default function SevenDayContactsPage() {
 
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-3 border border-black p-4">
                 <label className="text-xs font-semibold">Facebook Page
-                    <select value={pageId} onChange={(event) => {
+                    <select disabled={sending} value={pageId} onChange={(event) => {
                         setPageId(event.target.value); setListPage(1); clearSelection();
                         setIncludeTagIds([]); setExcludeTagIds([]); setText(''); setFiles([]);
                     }} className="block mt-1 w-full border border-black bg-white p-2 text-sm">
@@ -558,23 +397,14 @@ export default function SevenDayContactsPage() {
                 <section className="border border-black min-w-0">
                     <div className="border-b border-black bg-[#f0f0f0] px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-sm font-semibold">
                         <span>Eligible contacts ({total.toLocaleString()})</span>
-                        <span className="flex flex-wrap items-center gap-2">
-                            <button type="button" onClick={toggleVisibleContacts} disabled={contacts.length === 0 || sending || selectingAll} className="border border-black bg-white px-2 py-1 text-xs font-medium disabled:opacity-50">
-                                {allVisibleSelected ? 'Unselect page' : 'Select page'}
-                            </button>
-                            <button type="button" onClick={selectAllMatchingContacts} disabled={total === 0 || sending || selectingAll} className="border border-black bg-white px-2 py-1 text-xs font-medium disabled:opacity-50">
-                                {selectingAll ? 'Selecting all…' : allMatchingSelected ? 'Clear all selected' : `Select all ${total.toLocaleString()} matching`}
-                            </button>
-                            <button type="button" onClick={clearSelection} disabled={selectedContactList.length === 0 || sending || selectingAll} className="border border-black bg-white px-2 py-1 text-xs font-medium disabled:opacity-50">Clear</button>
-                            <span>{selectedContactList.length.toLocaleString()} selected</span>
-                        </span>
+                        <button type="button" onClick={clearSelection} disabled={!selectedContact || sending} className="border border-black bg-white px-2 py-1 text-xs disabled:opacity-50">Clear selection</button>
                     </div>
                     {loading && contacts.length === 0 && <p className="p-4 text-sm text-gray-600">Loading contacts…</p>}
-                    {!loading && contacts.length === 0 && <p className="p-4 text-sm text-gray-600">No contacts currently match this 7-day window and filter. Sync contacts if older conversations have not been imported yet.</p>}
+                    {!loading && contacts.length === 0 && <p className="p-4 text-sm text-gray-600">No contacts currently match this 7-day window and filter.</p>}
                     {contacts.map((contact) => (
-                        <label key={contact.id} className={`flex border-b border-black last:border-b-0 cursor-pointer hover:bg-gray-50 ${selectedContacts[contact.id] ? 'bg-gray-100 border-l-4 border-l-black' : ''}`}>
+                        <label key={contact.id} className={`flex border-b border-black last:border-b-0 cursor-pointer hover:bg-gray-50 ${selectedContact?.id === contact.id ? 'bg-gray-100 border-l-4 border-l-black' : ''}`}>
                             <span className="flex items-start p-4 pr-1">
-                                <input type="checkbox" checked={Boolean(selectedContacts[contact.id])} disabled={sending || selectingAll} onChange={() => toggleContact(contact)} className="mt-0.5 h-5 w-5 accent-black cursor-pointer disabled:cursor-wait" />
+                                <input type="radio" name="recipient" checked={selectedContact?.id === contact.id} disabled={sending} onChange={() => chooseContact(contact)} className="mt-0.5 h-5 w-5 accent-black cursor-pointer disabled:cursor-wait" />
                             </span>
                             <div className="flex-1 min-w-0 text-left p-4 pl-2">
                                 <div className="flex justify-between gap-2">
@@ -593,30 +423,20 @@ export default function SevenDayContactsPage() {
 
                 <section className="border border-black p-4 space-y-4 lg:sticky lg:top-4">
                     <div className="flex items-center justify-between gap-2">
-                        <h2 className="font-bold text-lg">Bulk reply</h2>
-                        <span className="text-xs font-semibold">{selectedContactList.length.toLocaleString()} selected</span>
+                        <h2 className="font-bold text-lg">Staff reply</h2>
                     </div>
-                    {selectedContactList.length > 0 && (
-                        <div className="max-h-32 overflow-y-auto border border-black">
-                            {selectedContactList.slice(0, 100).map((contact) => (
-                                <label key={contact.id} className="w-full flex items-center gap-2 border-b border-black last:border-b-0 px-2 py-1.5 text-xs text-left bg-white cursor-pointer">
-                                    <input type="checkbox" checked disabled={sending} onChange={() => toggleContact(contact)} className="h-4 w-4 accent-black cursor-pointer disabled:cursor-wait" />
-                                    <span className="truncate flex-1">{contact.name || 'Unnamed contact'}</span>
-                                    <span className="whitespace-nowrap">{formatRemaining(contact.last_inbound_at, now)}</span>
-                                </label>
-                            ))}
-                            {selectedContactList.length > 100 && <p className="px-2 py-1.5 text-xs text-gray-600">+ {(selectedContactList.length - 100).toLocaleString()} more selected contacts</p>}
-                        </div>
-                    )}
-                    <p className="text-sm">{selectedContactList.length > 0 ? `This reply will be sent to ${selectedContactList.length.toLocaleString()} selected contact${selectedContactList.length === 1 ? '' : 's'}.` : 'Select one or more contacts from the list.'}</p>
+                    {selectedContact ? <div className="border border-black bg-gray-50 p-3">
+                        <p className="font-semibold">{selectedContact.name || 'Unnamed contact'}</p>
+                        <p className="text-sm">{formatRemaining(selectedContact.last_inbound_at, now)}</p>
+                    </div> : <p className="text-sm">Choose one customer to reply to.</p>}
                     <label className="block text-xs font-semibold">Message text (optional when media is selected)
-                        <textarea value={text} onChange={(event) => setText(event.target.value)} maxLength={2000} rows={5} placeholder="Reply to this customer’s inquiry…" className="mt-1 w-full border border-black p-2 text-sm font-normal resize-y" />
+                        <textarea disabled={sending} value={text} onChange={(event) => setText(event.target.value)} maxLength={2000} rows={5} placeholder="Reply to this customer’s inquiry…" className="mt-1 w-full border border-black p-2 text-sm font-normal resize-y" />
                     </label>
                     <div>
                         <label className="inline-flex items-center gap-2 border border-black px-3 py-2 text-sm cursor-pointer hover:bg-gray-100">
                             <Paperclip className="w-4 h-4" />Add media
                             <input
-                                type="file"
+                                disabled={sending} type="file"
                                 multiple
                                 className="sr-only"
                                 accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,audio/mpeg,audio/mp4,audio/wav,audio/ogg,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -631,7 +451,7 @@ export default function SevenDayContactsPage() {
                                 {files.map((file, index) => (
                                     <div key={`${file.name}-${file.size}-${file.lastModified}-${index}`} className="flex items-center justify-between gap-2 p-2 text-xs">
                                         <span className="truncate">{file.name} ({(file.size / (1024 * 1024)).toFixed(1)} MB)</span>
-                                        <button type="button" onClick={() => setFiles((current) => current.filter((_, fileIndex) => fileIndex !== index))} aria-label={`Remove ${file.name}`}><X className="w-4 h-4" /></button>
+                                        <button type="button" disabled={sending} onClick={() => setFiles((current) => current.filter((_, fileIndex) => fileIndex !== index))} aria-label={`Remove ${file.name}`}><X className="w-4 h-4" /></button>
                                     </div>
                                 ))}
                             </div>
@@ -641,16 +461,12 @@ export default function SevenDayContactsPage() {
                     {files.length > 0 && <p className="text-xs text-gray-600">Each attachment{ text.trim() ? ' and the text' : '' } will arrive as a separate Messenger message from one send action.</p>}
                     <button
                         type="button"
-                        disabled={selectedContactList.length === 0 || (!text.trim() && files.length === 0) || sending}
-                        onClick={sendBulkReply}
+                        disabled={!selectedContact || (!text.trim() && files.length === 0) || sending}
+                        onClick={sendReply}
                         className="w-full flex items-center justify-center gap-2 bg-black text-white px-4 py-3 text-sm font-semibold disabled:opacity-50"
                     >
-                        {selectedContactList.length > 1 ? <CheckSquare className="w-4 h-4" /> : <Send className="w-4 h-4" />}
-                        {sending && sendProgress
-                            ? `Sending ${sendProgress.completed.toLocaleString()} of ${sendProgress.total.toLocaleString()}…`
-                            : selectedContactList.length > 1
-                                ? `Send to all ${selectedContactList.length.toLocaleString()} selected contacts`
-                                : 'Send to selected contact'}
+                        <Send className="w-4 h-4" />
+                        {sending ? 'Sending...' : 'Send staff reply'}
                     </button>
                 </section>
             </div>

@@ -18,3 +18,8 @@ export function createRequestGate(): RequestGate {
         }
     };
 }
+
+// Invalidate every in-flight request, including manual refreshes started after mount.
+export function invalidateRequests(generation: { current: number }) {
+    generation.current += 1;
+}

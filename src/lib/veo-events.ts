@@ -3,14 +3,28 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseAdmin } from './supabase';
 import { verifyWebhookSignature } from './facebook';
 import { messengerTimestamp } from './messenger-timestamp';
-import { veoEventReplay } from './veo-event-context';
+import { veoEventReplay, replayFailureStages } from './veo-event-context';
 import { runBackgroundJob } from './background-run';
 import { requestDeadline } from './request-deadline';
+import { conversationWritesEnabled, hostedConversationQueue } from './veo-conversation-transport';
+import { SHARD_OWNER } from './veo-shard-history.mjs';
 
 const INGEST_BATCH_SIZE = 50;
 let nextIngestErrorLogAt = 0;
 
-export async function receiveWorkspaceEvents(request: Request, afterPersist?: () => void) {
+export type WorkspaceEvent = { p_fb_page: string; p_key: string; p_at: string; p_payload: unknown };
+export type PersistEvents = (events: WorkspaceEvent[], signal: AbortSignal) => Promise<void>;
+
+function coreWriter(signal: AbortSignal): PersistEvents {
+    const db = getSupabaseAdmin(signal, 'ingest');
+    if (conversationWritesEnabled()) return hostedConversationQueue(db,signal).persist;
+    return async events => {
+        const saved = await db.rpc('veo_ingest_events', { p_events: events });
+        if (saved.error) throw Object.assign(new Error('Event persistence unavailable'), { code: saved.error.code });
+    };
+}
+
+export async function receiveWorkspaceEvents(request: Request, afterPersist?: () => void, persist?: PersistEvents) {
     const raw = await request.text(), secret = process.env.FACEBOOK_APP_SECRET;
     if (!secret || !verifyWebhookSignature(raw, request.headers.get('x-hub-signature-256') || '', secret)) return NextResponse.json({ error: 'Invalid signature' }, { status: 401 });
     let payload;
@@ -22,7 +36,7 @@ export async function receiveWorkspaceEvents(request: Request, afterPersist?: ()
     if (payload?.object !== 'page' || !Array.isArray(payload.entry) || payload.entry.some((entry: any) => !entry || typeof entry.id !== 'string')) {
         return NextResponse.json({ error: 'Invalid page event' }, { status: 400 });
     }
-    const events: Array<{ p_fb_page: string; p_key: string; p_at: string; p_payload: unknown }> = [];
+    const events: WorkspaceEvent[] = [];
     const seen = new Set<string>();
     for (const entry of payload.entry) {
         for (const key of ['messaging', 'standby', 'changes']) {
@@ -42,11 +56,10 @@ export async function receiveWorkspaceEvents(request: Request, afterPersist?: ()
     if (!events.length) return NextResponse.json({ received: true }, { status: 200 });
     try {
         await requestDeadline(async signal => {
-        const db = getSupabaseAdmin(signal, 'ingest');
-        for (let offset = 0; offset < events.length; offset += INGEST_BATCH_SIZE) {
-            const saved = await db.rpc('veo_ingest_events', { p_events: events.slice(offset, offset + INGEST_BATCH_SIZE) });
-            if (saved.error) throw Object.assign(new Error('Event persistence unavailable'), { code: saved.error.code });
-        }
+            const write = persist ?? coreWriter(signal);
+            for (let offset = 0; offset < events.length; offset += INGEST_BATCH_SIZE) {
+                await write(events.slice(offset, offset + INGEST_BATCH_SIZE), signal);
+            }
         }, 8000, request.signal);
         // Persistence owns acknowledgment. A failed wake leaves the durable
         // queue intact for the independent recovery worker.
@@ -71,11 +84,19 @@ export async function processWorkspaceEvents(handler: (request: NextRequest) => 
     }
     return drainWorkspaceEvents(handler, origin, processingBudgetMs, options);
 }
+async function replayPayload(handler: (request: NextRequest) => Promise<Response>, origin: string, payload: unknown) {
+    const body = JSON.stringify(payload);
+    const signature = createHmac('sha256', process.env.FACEBOOK_APP_SECRET!).update(body).digest('hex');
+    return veoEventReplay.run(true, () => handler(new NextRequest(new URL('/api/facebook/webhook', origin), { method: 'POST', body,
+        headers: { 'Content-Type': 'application/json', 'x-hub-signature-256': `sha256=${signature}` } })));
+}
 async function drainWorkspaceEvents(handler: (request: NextRequest) => Promise<Response>, origin: string, processingBudgetMs: number, options: { maxEvents?: number }) {
     const db = getSupabaseAdmin();
     const deadline = Date.now() + Math.max(0, Math.min(210000, processingBudgetMs));
     let processed = 0;
     const maxEvents = Math.min(2000, Math.max(1, Math.floor(options.maxEvents || 200)));
+    const routed = conversationWritesEnabled() ? hostedConversationQueue(db,AbortSignal.timeout(Math.max(1,deadline-Date.now()))) : null;
+    let ownerAvailable = !!routed;
     // Drain successive small leases while there is time. A single 20-event
     // lease per minute fell behind real Page traffic. The DB leases only the
     // oldest outstanding event per conversation, including across cron runs.
@@ -87,9 +108,30 @@ async function drainWorkspaceEvents(handler: (request: NextRequest) => Promise<R
             if (health.error || !health.data) throw new Error('Event processing capacity is temporarily unavailable');
             if (health.data.optional_work_paused !== false) concurrency = 1;
         }
+        let ownerProgress = 0;
+        if (routed && ownerAvailable && Date.now() < deadline) {
+            try {
+                const result = await routed.drain(SHARD_OWNER,async event => {
+                    if (Date.now() >= deadline) throw new Error('Worker deadline reached');
+                    const response = await replayPayload(handler,origin,event.p_payload);
+                    if (!response.ok) throw new Error('Retry routed event');
+                },Math.min(concurrency,maxEvents-processed));
+                ownerProgress = result.processed + result.deferred;
+                processed += ownerProgress;
+                ownerAvailable = result.processed > 0 && !result.deferred;
+            } catch {
+                // Keep Core progressing. The owner lease will expire independently.
+                ownerAvailable = false;
+                console.warn('[WEBHOOK_DRAIN] Remote conversation work deferred');
+            }
+        }
+        if (processed >= maxEvents || Date.now() >= deadline) break;
         const claimed = await db.rpc('veo_claim_events', { p_limit: Math.min(concurrency === 1 ? 4 : 20, maxEvents - processed) });
         if (claimed.error) throw new Error('Event queue unavailable');
-        if (!claimed.data?.length) break;
+        if (!claimed.data?.length) {
+            if (ownerProgress && ownerAvailable) continue;
+            break;
+        }
         const lanes = new Map<string, any[]>();
         for (const event of claimed.data) {
             const key = event.conversation_key || event.event_key;
@@ -106,14 +148,14 @@ async function drainWorkspaceEvents(handler: (request: NextRequest) => Promise<R
                 }
                 let failure: string | null = null;
                 try {
-                    const body = JSON.stringify(event.payload);
-                    const signature = createHmac('sha256', process.env.FACEBOOK_APP_SECRET!).update(body).digest('hex');
-                    const response = await veoEventReplay.run(true, () => handler(new NextRequest(new URL('/api/facebook/webhook', origin), { method: 'POST', body,
-                        headers: { 'Content-Type': 'application/json', 'x-hub-signature-256': `sha256=${signature}` } })));
-                    if (!response.ok) failure = `Event processing returned ${response.status}`;
+                    const response = await replayPayload(handler,origin,event.payload);
+                    if (!response.ok) {
+                        const stage = response.headers.get('x-veo-failure-stage') || '';
+                        failure = `Event processing returned ${response.status}${replayFailureStages.some(value => value === stage) ? ' at ' + stage : ''}`;
+                    }
                 } catch { failure = 'Event processing failed; scheduled retry'; }
                 const updated = await db.from('veo_event_inbox').update({ status: failure ? 'queued' : 'done', last_error: failure, lease_until: null,
-                    next_attempt_at: new Date(Date.now() + Math.min(3600000, 30000 * 2 ** Math.min(event.attempts, 7))).toISOString() }).eq('event_key', event.event_key).eq('attempts', event.attempts);
+                    next_attempt_at: new Date(Date.now() + Math.min(6 * 3600000, 30000 * 2 ** Math.min(event.attempts, 10))).toISOString() }).eq('event_key', event.event_key).eq('attempts', event.attempts);
                 if (updated.error) throw new Error('Could not save event processing state');
                 processed++;
             }

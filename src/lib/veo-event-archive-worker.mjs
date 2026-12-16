@@ -85,7 +85,10 @@ export async function runEventArchive(db, options = {}) {
                 const rows = options.tenantId ? next.rows.filter(row => row.tenant_id === options.tenantId) : next.rows;
                 const tenants = new Map(rows.map(row => [JSON.parse(row.record_text).page_id, row.tenant_id]));
                 const packed = await packCompletedEvents(rows.map(row => row.record_text), tenants, { gzipLevel });
-                const chunk = packed.chunks[0];
+                // One pair of objects per batch. Pick the fullest Page-scoped
+                // chunk in this bounded scan. Unselected rows stay in the inbox.
+                const chunk = packed.chunks.reduce((best, candidate) =>
+                    !best || candidate.records.length > best.records.length ? candidate : best, null);
                 if (!chunk) break;
                 manifest = await rpc(db, 'veo_event_archive_prepare', { p_token: token, p_id: chunk.manifest.id,
                     p_page: chunk.manifest.page_id, p_lines: chunk.records.map(row => row.text),

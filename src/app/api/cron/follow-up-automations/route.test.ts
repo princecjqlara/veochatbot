@@ -37,7 +37,8 @@ describe('GET /api/cron/follow-up-automations', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         vi.stubEnv('VEO_WORKSPACE_ENABLED','false');mocks.ads.mockResolvedValue({complete:true,reports:[]});
-        mocks.getSupabaseAdmin.mockReturnValue({ database: true });
+        vi.stubEnv('CRON_SECRET','private-cron');
+        mocks.getSupabaseAdmin.mockReturnValue({ database: true, rpc: async()=>({data:{optional_work_paused:false}}) });
         mocks.processDueFollowUpAutomationSteps.mockResolvedValue({ processed: 0 });
         mocks.processDueChatbotFollowUps.mockResolvedValue({ checked: 0, sent: 0 });
         mocks.processOneMessagingAutoTagPage.mockResolvedValue({ pages: 1, conversations: 0, tagged: 0 });
@@ -51,11 +52,21 @@ describe('GET /api/cron/follow-up-automations', () => {
         expect(response.status).toBe(200);expect((await response.json()).meta_ads).toMatchObject({accepted:true,interval_minutes:60,trigger:'existing_follow_up_cron'});
         expect(mocks.ads).toHaveBeenCalledOnce();expect(mocks.wait).toHaveBeenCalledOnce();expect(mocks.processDueFollowUpAutomationSteps).toHaveBeenCalledOnce();expect(mocks.processDueChatbotFollowUps).toHaveBeenCalledOnce();
     });
-    it('runs without a secret for cron-jobs.org and skips only the authenticated ads piggyback',async()=>{
+    it('rejects unsigned calls before any reads or deliveries',async()=>{
         vi.stubEnv('VEO_WORKSPACE_ENABLED','true');vi.stubEnv('CRON_SECRET','private-cron');
         const response=await GET(new Request('https://veo.test/api/cron/follow-up-automations') as NextRequest);
-        expect(response.status).toBe(200);expect((await response.json()).meta_ads).toMatchObject({skipped:true,reason:'cron_secret_required'});
-        expect(mocks.ads).not.toHaveBeenCalled();expect(mocks.processDueFollowUpAutomationSteps).toHaveBeenCalledOnce();expect(mocks.processDueChatbotFollowUps).toHaveBeenCalledOnce();
+        expect(response.status).toBe(401);
+        expect(mocks.getSupabaseAdmin).not.toHaveBeenCalled();
+        expect(mocks.ads).not.toHaveBeenCalled();
+        expect(mocks.processDueFollowUpAutomationSteps).not.toHaveBeenCalled();
+    });
+    it('defers optional work during database pressure',async()=>{
+        vi.stubEnv('VEO_WORKSPACE_ENABLED','true');
+        mocks.getSupabaseAdmin.mockReturnValue({rpc:async()=>({data:{optional_work_paused:true}})});
+        const response=await GET(new Request('https://veo.test/api/cron/follow-up-automations',{headers:{authorization:'Bearer private-cron'}}) as NextRequest);
+        expect(response.status).toBe(503);
+        expect(mocks.processDueChatbotFollowUps).not.toHaveBeenCalled();
+        expect(mocks.ads).not.toHaveBeenCalled();
     });
     it('keeps the ads piggyback authenticated with the Bearer secret',async()=>{
         vi.stubEnv('VEO_WORKSPACE_ENABLED','true');vi.stubEnv('CRON_SECRET','private-cron');
@@ -68,31 +79,22 @@ describe('GET /api/cron/follow-up-automations', () => {
         const response=await GET(new Request('https://veo.test/api/cron/follow-up-automations',{headers:{Authorization:'Bearer private-cron'}}) as NextRequest);expect(response.status).toBe(200);expect(mocks.processDueChatbotFollowUps).toHaveBeenCalledOnce();
     });
 
-    it('uses the existing minute cron invocation to continue campaigns', async () => {
-        const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({
-            success: true,
-            processed: 1
-        }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    it('runs individual follow-ups without invoking campaign workers', async () => {
+        const fetchMock = vi.spyOn(globalThis, 'fetch');
 
         const response = await GET(new Request(
-            'https://veoworkspace.vercel.app/api/cron/follow-up-automations'
+            'https://veo.test/api/cron/follow-up-automations',{headers:{authorization:'Bearer private-cron'}}
         ) as NextRequest);
         const body = await response.json();
 
-        expect(fetchMock).toHaveBeenCalledWith(
-            new URL('https://veoworkspace.vercel.app/api/cron/campaign-scheduled'),
-            expect.objectContaining({ method: 'GET', cache: 'no-store' })
-        );
-        expect(body.campaignWorker).toEqual(expect.objectContaining({
-            ok: true,
-            processed: 1
-        }));
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(body).not.toHaveProperty('campaignWorker');
         expect(mocks.processDueFollowUpAutomationSteps).toHaveBeenCalledTimes(1);
         expect(mocks.processDueChatbotFollowUps).toHaveBeenCalledTimes(1);
         expect(mocks.processOneMessagingAutoTagPage).toHaveBeenCalledTimes(1);
     });
 
-    it('processes follow-ups before invoking the potentially slow campaign worker', async () => {
+    it('processes recovery and handoffs before follow-ups', async () => {
         const callOrder: string[] = [];
         mocks.recoverMissingChatbotMessages.mockImplementation(async () => {
             callOrder.push('recovery'); return { recovered: 0 };
@@ -105,42 +107,18 @@ describe('GET /api/cron/follow-up-automations', () => {
             callOrder.push('follow-ups');
             return { processed: 1 };
         });
-        vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
-            callOrder.push('campaigns');
-            return new Response(JSON.stringify({ success: true }), {
-                status: 200,
-                headers: { 'Content-Type': 'application/json' }
-            });
-        });
-
         await GET(new Request(
-            'https://veoworkspace.vercel.app/api/cron/follow-up-automations'
+            'https://veo.test/api/cron/follow-up-automations',{headers:{authorization:'Bearer private-cron'}}
         ) as NextRequest);
 
-        expect(callOrder).toEqual(['recovery', 'stages', 'follow-ups', 'campaigns']);
+        expect(callOrder).toEqual(['recovery', 'stages', 'follow-ups']);
         expect(mocks.processOneMessagingAutoTagPage).toHaveBeenCalledWith({ chatbotOnly: true });
-    });
-
-    it('still processes follow-ups when campaign continuation temporarily fails', async () => {
-        vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('temporary timeout'));
-
-        const response = await GET(new Request(
-            'https://veoworkspace.vercel.app/api/cron/follow-up-automations'
-        ) as NextRequest);
-        const body = await response.json();
-
-        expect(response.status).toBe(200);
-        expect(body.campaignWorker).toEqual(expect.objectContaining({
-            ok: false,
-            retryable: true
-        }));
-        expect(mocks.processDueFollowUpAutomationSteps).toHaveBeenCalledTimes(1);
     });
 
     it('continues ordinary follow-ups when recovery reads fail', async () => {
         mocks.recoverMissingChatbotMessages.mockRejectedValue(new Error('Meta temporarily unavailable'));
         vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ success: true }));
-        const response = await GET(new Request('https://veoworkspace.vercel.app/api/cron/follow-up-automations') as NextRequest);
+        const response = await GET(new Request('https://veo.test/api/cron/follow-up-automations',{headers:{authorization:'Bearer private-cron'}}) as NextRequest);
         expect(response.status).toBe(200);
         expect((await response.json()).inboundRecovery.failed).toBe(true);
         expect(mocks.processDueFollowUpAutomationSteps).toHaveBeenCalledTimes(1);

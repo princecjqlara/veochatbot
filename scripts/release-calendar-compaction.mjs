@@ -24,7 +24,7 @@ if(mode==='validate-local'){
   for(const[name,args]of[
    ['native',['scripts/test-calendar-compaction-pg17.mjs']],
    ['native-grouped',['scripts/test-calendar-compaction-grouped-pg17.mjs']],
-   ['regression',['node_modules/vitest/vitest.mjs','run','src/lib/__tests__/veo-calendar-compaction-sql.test.ts','src/lib/__tests__/veo-calendar-sql.test.ts','src/lib/__tests__/veo-employee-profile-sql.test.ts','src/lib/__tests__/veo-event-lane-storage-sql.test.ts','--maxWorkers=1','--minWorkers=1']],
+   ['regression',['node_modules/vitest/vitest.mjs','run','src/lib/__tests__/veo-calendar-compaction-sql.test.ts','src/lib/__tests__/veo-calendar-sql.test.ts','src/lib/__tests__/veo-employee-profile-sql.test.ts','src/lib/__tests__/veo-event-lane-storage-sql.test.ts','--maxWorkers=1']],
    ['types',['node_modules/typescript/bin/tsc','--noEmit','--incremental','false','-p','tsconfig.check.json']]
   ]){
    console.log(JSON.stringify({check:name,stage:'running'}));

@@ -145,6 +145,7 @@ function createSupabaseMock(options?: {
     };
     existingContact?: {
         id: string;
+        last_inbound_at?: string;
         name?: string | null;
         profile_pic?: string | null;
     } | null;
@@ -176,7 +177,7 @@ function createSupabaseMock(options?: {
         },
         error: null
     });
-    const contactsUpsertSelect = vi.fn().mockReturnValue({ single: contactsUpsertSingle });
+    const contactsUpsertSelect = vi.fn().mockReturnValue({ single: contactsUpsertSingle, maybeSingle: contactsUpsertSingle });
     const contactsUpsert = vi.fn().mockImplementation(() => {
         savedContact ||= { id: 'contact_row_1', name: 'Jane Contact',
             pipeline_stage: options?.deliveryStage || 'engaged', pipeline_stage_source: 'system' };
@@ -723,6 +724,72 @@ describe('POST /api/facebook/webhook', () => {
 
     afterEach(() => {
         vi.unstubAllGlobals();
+    });
+
+    async function replayMessage(timestamp: unknown, text = 'Hello', time?: number) {
+        const { veoEventReplay } = await import('@/lib/veo-event-context');
+        return veoEventReplay.run(true, () => POST(createWebhookRequest({
+            object: 'page', entry: [{ id: 'fb_page_1', time, messaging: [{
+                sender: { id: 'contact_psid_1' }, recipient: { id: 'fb_page_1' },
+                timestamp, message: { mid: 'history.1', text }
+            }] }]
+        })));
+    }
+
+    it.each(['expired', 'superseded', 'entry time'])('retains evidence without outreach or clock changes on %s replay', async mode => {
+        const timestamp = Date.now() - (mode === 'superseded' ? 5000 : 86400000);
+        const db = createSupabaseMock({ existingContact: { id: 'contact_row_1',
+            last_inbound_at: new Date(mode === 'superseded' ? Date.now() : timestamp).toISOString() } });
+        mocks.getSupabaseAdmin.mockReturnValue(db);
+        expect((await replayMessage(mode === 'entry time' ? undefined : timestamp, 'Hello', timestamp)).status).toBe(200);
+        expect(mocks.captureContactAdSource).toHaveBeenCalledWith(db, expect.objectContaining({
+            event: expect.objectContaining({ timestamp })
+        }));
+        expect(db.contactsUpsert).not.toHaveBeenCalled();
+        expect(mocks.getUserProfile).not.toHaveBeenCalled();
+        expect(mocks.getConversationForPsid).not.toHaveBeenCalled();
+        expect(mocks.handleFollowUpWorkflowContactReply).not.toHaveBeenCalled();
+        expect(mocks.generateChatbotResponse).not.toHaveBeenCalled();
+        expect(mocks.sendMessage).not.toHaveBeenCalled();
+    });
+
+    it('retains a missing historical contact without overwriting a concurrent insert', async () => {
+        const db = createSupabaseMock({ welcomeConfig: { enabled: true, message_text: 'Hello', buttons: [] } });
+        mocks.getSupabaseAdmin.mockReturnValue(db);
+        expect((await replayMessage(1700000000000)).status).toBe(200);
+        expect(db.contactsUpsert).toHaveBeenCalledWith(expect.objectContaining({
+            last_inbound_at: '2023-11-14T22:13:20.000Z'
+        }), { onConflict: 'page_id,psid', ignoreDuplicates: true });
+        expect(mocks.captureContactAdSource).toHaveBeenCalledOnce();
+        expect(mocks.sendMessage).not.toHaveBeenCalled();
+    });
+
+    it('honors an opt-out during historical recovery', async () => {
+        const db = createSupabaseMock({ existingContact: { id: 'contact_row_1' } });
+        mocks.getSupabaseAdmin.mockReturnValue(db);
+        expect((await replayMessage(1700000000000, 'STOP')).status).toBe(200);
+        expect(db.stopWrites).toContainEqual(expect.objectContaining({ status: 'stopped', stop_reason: 'opt_out' }));
+        expect(mocks.sendMessage).not.toHaveBeenCalled();
+    });
+
+    it('keeps malformed times and failed evidence writes available for review', async () => {
+        const db = createSupabaseMock({ existingContact: { id: 'contact_row_1' } });
+        mocks.getSupabaseAdmin.mockReturnValue(db);
+        const invalid = await replayMessage('bad');
+        expect(invalid.status).toBe(500);
+        expect(invalid.headers.get('x-veo-failure-stage')).toBe('timestamp');
+        mocks.captureContactAdSource.mockRejectedValueOnce(Error('private'));
+        const failed = await replayMessage(1700000000000);
+        expect(failed.status).toBe(500);
+        expect(failed.headers.get('x-veo-failure-stage')).toBe('ad_source');
+        expect(mocks.sendMessage).not.toHaveBeenCalled();
+    });
+
+    it('still processes current customer messages in the workspace', async () => {
+        const db = createSupabaseMock({ existingContact: { id: 'contact_row_1', name: 'Jane Contact' } });
+        mocks.getSupabaseAdmin.mockReturnValue(db);
+        expect((await replayMessage(Date.now() - 5000)).status).toBe(200);
+        expect(mocks.handleFollowUpWorkflowContactReply).toHaveBeenCalledOnce();
     });
 
     it('retains a bare ad referral without creating a lead, welcoming, or replying', async () => {
@@ -1605,6 +1672,24 @@ describe('POST /api/facebook/webhook', () => {
         expect(query?.upsert).toHaveBeenCalledWith(expect.objectContaining({
             interruption_type: 'manual_message', lead_stage: null, message_id: 'takeover-event'
         }), { onConflict: 'message_id' });
+    });
+
+    it('replays an old API echo without outreach and still checks stops and payment evidence', async () => {
+        const rpc = vi.fn().mockResolvedValue({error:null});
+        const supabase = {...createPhotoChatbotSupabaseMock({knownContact:true}),rpc};
+        mocks.getSupabaseAdmin.mockReturnValue(supabase);
+        const {veoEventReplay}=await import('@/lib/veo-event-context');
+        const timestamp=Date.now()-10*86400000;
+        const response=await veoEventReplay.run(true,()=>POST(createWebhookRequest({object:'page',entry:[{id:'fb_page_1',messaging:[{
+            sender:{id:'fb_page_1'},recipient:{id:'contact_psid_1'},timestamp,
+            message:{mid:'m_YWJj',text:'Hello',is_echo:true,app_id:5678}
+        }]}]})));
+        expect(response.status).toBe(200);
+        expect(mocks.stopWorkflowAutomationsFromPageMessage).toHaveBeenCalledOnce();
+        expect(rpc).toHaveBeenCalledWith('mark_conversion_source_dirty',expect.objectContaining({p_at:new Date(timestamp).toISOString()}));
+        expect(supabase.contactStateUpsert).not.toHaveBeenCalled();
+        expect(mocks.sendMessage).not.toHaveBeenCalled();
+        expect(mocks.generateChatbotResponse).not.toHaveBeenCalled();
     });
 
     it('does not stop the chatbot for an API message echo arriving before attribution is saved', async () => {

@@ -20,8 +20,9 @@ beforeAll(async () => {
        payload jsonb NOT NULL,status text NOT NULL DEFAULT 'queued',attempts integer NOT NULL DEFAULT 0,lease_until timestamptz,
        last_error text,next_attempt_at timestamptz NOT NULL DEFAULT now(),received_at timestamptz NOT NULL DEFAULT now());`);
     for (const file of ['202611050019_veo_conversation_event_leases.sql','202611130007_veo_prioritize_inbound_conversations.sql',
-        '202612020001_veo_completed_event_lane_storage.sql','202612080001_veo_bounded_event_claim_priority.sql']) {
-        await db.exec(fs.readFileSync('supabase/migrations/' + file, 'utf8'));
+        '202612020001_veo_completed_event_lane_storage.sql','202612080001_veo_bounded_event_claim_priority.sql',
+        '202612150009_veo_pending_queue_indexes.sql']) {
+        await db.exec(fs.readFileSync('supabase/migrations/' + file, 'utf8').replaceAll('\r\n','\n'));
     }
 }, 30000);
 afterAll(async () => { await db?.close(); });
@@ -60,5 +61,19 @@ it('serializes a priority lane and advances its earlier handoff before the custo
         await db.query("UPDATE veo_event_inbox SET status='done' WHERE event_key='customer'");
         expect(await claim()).toBe('other-echo');
         expect((await db.query<any>("SELECT has_function_privilege('anon','public.veo_claim_events(integer)','EXECUTE') allowed")).rows[0].allowed).toBe(false);
+    } finally { await db.exec('ROLLBACK'); }
+});
+
+it('orders exact receipt-time ties by event key and defers later events on a retrying lane', async () => {
+    await db.exec('BEGIN');
+    try {
+        const body = payload('client', 'fb-page', 'hello');
+        await insert('z', 'same', -10, body);
+        await insert('a', 'same', -10, body, 3600);
+        expect((await db.query('SELECT event_key FROM veo_claim_events(20)')).rows).toEqual([]);
+        await db.exec("UPDATE veo_event_inbox SET next_attempt_at=now() WHERE event_key='a'");
+        expect((await db.query('SELECT event_key FROM veo_claim_events(20)')).rows).toEqual([{event_key:'a'}]);
+        await db.exec("UPDATE veo_event_inbox SET status='done' WHERE event_key='a'");
+        expect((await db.query('SELECT event_key FROM veo_claim_events(20)')).rows).toEqual([{event_key:'z'}]);
     } finally { await db.exec('ROLLBACK'); }
 });

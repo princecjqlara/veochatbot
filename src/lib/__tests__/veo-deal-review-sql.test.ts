@@ -978,3 +978,20 @@ it('retains an earlier saved inquiry when the accessible history starts later',a
  const result=await rpc('veo_finish_inquiry_history',[client,lease,null,'2026-01-01','later',true,null]);expect(result.complete).toBe(false);expect(result.error).toContain('original date retained');
  expect((await db.query<any>('SELECT first_message_id FROM ad_contact_sources WHERE contact_id=$1',[client])).rows[0].first_message_id).toBe('original');
 });
+
+it('limits new drafts to 48 hours and restores the original evidence deadline on submission',async()=>{
+ const e=await evidence();
+ const deadlines=async()=> (await db.query(`SELECT expires_at=now()+interval '48 hours' AS draft,
+    expires_at=now()+interval '7 days' AS original FROM veo_photo_objects JOIN veo_deal_review_photos USING(object_path)
+    WHERE id=ANY($1::uuid[])`,[e.photos])).rows;
+ expect(await deadlines()).toEqual(Array(3).fill({draft:true,original:false}));
+ await submit(e);
+ expect(await deadlines()).toEqual(Array(3).fill({draft:false,original:true}));
+});
+it('rolls back the whole submission if one draft deadline was manually shortened',async()=>{
+ const e=await evidence();
+ await db.query("UPDATE veo_photo_objects SET expires_at=now()+interval '1 hour' WHERE object_path=(SELECT object_path FROM veo_deal_review_photos WHERE id=$1)",[e.photos[2]]);
+ await expect(submit(e)).rejects.toThrow('Evidence changed');
+ expect((await db.query(`SELECT id FROM veo_deal_review_photos JOIN veo_photo_objects USING(object_path)
+   WHERE id=ANY($1::uuid[]) AND review_id IS NULL AND expires_at<=now()+interval '48 hours'`,[e.photos])).rows).toHaveLength(3);
+});

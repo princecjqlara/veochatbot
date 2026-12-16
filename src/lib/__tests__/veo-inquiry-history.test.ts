@@ -3,7 +3,8 @@ vi.mock('@/lib/supabase', () => ({ getSupabaseAdmin: vi.fn() }));
 import { recoverFirstInquiries, earliestCustomerMessage, inquiryHistoryCursor } from '../veo-inquiry-history';
 const job = { contact_id: 'contact', page_id: 'page', psid: 'buyer', fb_page_id: '123', access_token: 'private-token', lease_token: 'lease', scan_started: false, cursor: null };
 const msg = (id: string, date: string, sender = 'buyer') => ({ id, created_time: date, from: { id: sender } });
-const db = () => ({ rpc: vi.fn(async (name: string) => name === 'veo_storage_status' ? { data: { optional_work_paused: false, database_bytes: 200000000 } } : name === 'veo_claim_inquiry_history' ? { data: [job] } : { data: { saved: true, complete: true, changed: true } }) });
+const available = { optional_work_paused: false, database_bytes: 190000000, growth: { owner_fresh: true, pause_imports: false } };
+const db = () => ({ rpc: vi.fn(async (name: string) => name === 'veo_storage_status' ? { data: available } : name === 'veo_claim_inquiry_history' ? { data: [job] } : { data: { saved: true, complete: true, changed: true } }) });
 afterEach(() => { vi.unstubAllGlobals(); });
 it('does not lease history or contact Meta while optional processing is paused', async () => {
     const database = { rpc: vi.fn(async () => ({ data: { optional_work_paused: true } })) };
@@ -33,7 +34,7 @@ it('follows every accessible page before confirming the first inquiry and never 
     for (const call of fetcher.mock.calls) expect(String(call[0])).not.toContain('access_token');
 });
 it('checkpoints long history without presenting a partial scan as verified', async () => {
-    const database = db(); database.rpc.mockImplementation(async (name: string) => name === 'veo_storage_status' ? { data: { optional_work_paused: false, database_bytes: 200000000 } } : name === 'veo_claim_inquiry_history' ? { data: [job] } : { data: { saved: true, complete: false, changed: false } });
+    const database = db(); database.rpc.mockImplementation(async (name: string) => name === 'veo_storage_status' ? { data: available } : name === 'veo_claim_inquiry_history' ? { data: [job] } : { data: { saved: true, complete: false, changed: false } });
     let page = 0;
     vi.stubGlobal('fetch', vi.fn(async () => { page++; const messages = { data: [msg('message-' + page, '2026-01-01')], paging: { next: 'https://graph.facebook.com/v24.0/thread/messages?after=' + page } }; return Response.json(page === 1 ? { data: [{ messages }] } : messages); }));
     expect(await recoverFirstInquiries(database)).toMatchObject({ checked: 0, pending: 1 });

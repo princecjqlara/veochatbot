@@ -25,7 +25,7 @@ if (process.argv.includes('--prepare')) {
     const secret = randomBytes(48).toString('base64url');
     set(appRoot, 'VEO_JAUCIAN_SECRET', secret);
     set(jaucianRoot, 'VEO_JAUCIAN_SECRET', secret);
-    set(appRoot, 'VEO_JAUCIAN_URL', 'https://jaucianassitant.vercel.app');
+    set(appRoot, 'VEO_JAUCIAN_URL', 'https://veo-jaucian.vercel.app');
     set(jaucianRoot, 'VEO_WORKSPACE_URL', publicUrl);
     set(appRoot, 'VEO_APPROVED_TELEGRAM_CHAT_IDS', ids.join(','));
     set(appRoot, 'VEO_WORKSPACE_ENABLED', 'false');

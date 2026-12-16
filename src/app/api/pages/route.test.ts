@@ -94,7 +94,7 @@ describe('GET /api/pages', () => {
         expect(await response.json()).toMatchObject({ code: 'DATABASE_UNAVAILABLE', retryable: true });
         expect(fetch).not.toHaveBeenCalled();
     });
-    afterEach(() => { vi.unstubAllEnvs(); });
+    afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
     beforeEach(() => {
         pageConnectionCache.clear();
         mocks.workspaceEnabled = false;

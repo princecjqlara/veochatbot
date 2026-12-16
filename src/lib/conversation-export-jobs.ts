@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { resolveExportHistory } from './veo-routed-reporting';
 import { assertVeoJobAllowed } from './veo-delivery';
 import { getSupabaseAdmin } from '@/lib/supabase';
 import {
@@ -448,29 +449,44 @@ export async function processOneConversationExportBatch(
         let nextContactIndex = job.next_contact_index;
 
         if (process.env.VEO_WORKSPACE_ENABLED === 'true') {
-            const offset = job.next_cursor?.startsWith('veo-events:') ? Number(job.next_cursor.slice(11)) : 0;
-            const events = await supabase.from('veo_event_inbox').select('event_key,occurred_at,payload').eq('page_id', job.page_id)
-                .order('occurred_at').order('event_key').range(offset, offset + 249);
-            if (events.error) throw new Error('Launch-period event export unavailable');
-            const selectedContacts = job.scope === 'selected' ? await loadContacts(job.page_id, contactIds) : [];
-            const allowedPsids = new Set(selectedContacts.map(c => c.psid));
-            rows = [];
-            for (const item of events.data || []) for (const entry of item.payload.entry || []) for (const event of [...(entry.messaging || []), ...(entry.standby || [])]) {
-                if (!event.message) continue;
-                const incoming = event.sender?.id !== page.fb_page_id;
-                const psid = incoming ? event.sender?.id : event.recipient?.id;
-                if (!psid || (job.scope === 'selected' && !allowedPsids.has(psid))) continue;
-                rows.push({ pageId: job.page_id, pageName: page.name, fbPageId: page.fb_page_id, conversationId: '', conversationUpdatedTime: item.occurred_at,
-                    contactPsid: psid, contactName: selectedContacts.find(c => c.psid === psid)?.name || 'Unknown',
-                    messageId: event.message.mid || item.event_key, senderId: event.sender?.id || '', senderName: '', senderType: incoming ? 'contact' : 'page',
-                    sentBy: incoming ? 'Contact' : 'Page', direction: incoming ? 'incoming' : 'outgoing', messageSource: incoming ? 'contact' : 'unknown',
-                    sourceName: 'Recorded since VEO launch; earlier history unavailable', sourceId: '', actorUserId: '', actorName: '',
-                    messageKind: event.message.attachments?.length ? 'attachment' : 'text', message: event.message.text || '[Attachment; contents unavailable in text export]', sentAt: item.occurred_at, createdTime: item.occurred_at });
+            const { data: batch, error: historyError } = await supabase.rpc('veo_export_history', {
+                p_job: job.id, p_claim: job.claim_token
+            });
+            if (historyError || !Array.isArray(batch?.events) || !Number.isInteger(batch.processed)
+                || batch.processed < 0 || batch.processed > 250
+                || (batch.cursor === null ? !Number.isInteger(batch.conversations)
+                    : !batch.cursor || typeof batch.cursor !== 'string' || batch.cursor === job.next_cursor)) {
+                throw new Error('Verified workspace history is unavailable. No partial CSV was published.');
             }
-            conversations = new Set(rows.map(r => r.contactPsid)).size;
-            processedItems = events.data?.length || 0;
-            complete = processedItems < 250;
-            nextCursor = complete ? null : `veo-events:${offset + processedItems}`;
+            const selected = job.scope === 'selected'
+                ? (await mapWithConcurrency(chunkArray(contactIds, SUPABASE_IN_FILTER_BATCH_SIZE),
+                    ids => loadContacts(job.page_id, ids), 3)).flat() : [];
+            const names = new Map(selected.map(contact => [contact.psid, contact.name]));
+            rows = [];
+            const history = await resolveExportHistory(batch,job.page_id,page.fb_page_id,
+                () => supabase.rpc('veo_export_history',{p_job:job.id,p_claim:job.claim_token}));
+            for (const item of history) for (const event of item.messages) {
+                const incoming = event.s !== page.fb_page_id;
+                const psid = incoming ? event.s : event.r;
+                if (!psid || (job.scope === 'selected' && !names.has(psid))) continue;
+                rows.push({
+                    pageId: job.page_id, pageName: page.name, fbPageId: page.fb_page_id,
+                    conversationId: '', conversationUpdatedTime: item.occurred_at,
+                    contactPsid: psid, contactName: names.get(psid) || 'Unknown',
+                    messageId: event.m || item.event_key, senderId: event.s || '', senderName: '',
+                    senderType: incoming ? 'contact' : 'page', sentBy: incoming ? 'Contact' : 'Page',
+                    direction: incoming ? 'incoming' : 'outgoing', messageSource: incoming ? 'contact' : 'unknown',
+                    sourceName: 'VEO inbox and verified history', sourceId: '', actorUserId: '', actorName: '',
+                    messageKind: event.a ? 'attachment' : 'text',
+                    message: event.t || '[Attachment; contents unavailable in text export]',
+                    sentAt: item.occurred_at, createdTime: item.occurred_at
+                });
+            }
+            processedItems = batch.processed;
+            nextCursor = batch.cursor;
+            complete = nextCursor === null;
+            // Count distinct contacts across the whole export at completion.
+            conversations = complete ? batch.conversations : 0;
         } else if (job.scope === 'selected') {
             const ids = contactIds.slice(job.next_contact_index, job.next_contact_index + CONVERSATION_EXPORT_BATCH_SIZE);
             const result = await exportSelectedBatch(job.page_id, page, await loadContacts(job.page_id, ids));
@@ -535,7 +551,8 @@ export async function processOneConversationExportBatch(
             // Once Facebook reaches the final cursor, the processed count is
             // the exact number of exportable conversations.
             total_items: complete ? nextProcessed : job.total_items,
-            conversation_count: Number(job.conversation_count || 0) + conversations,
+            conversation_count: process.env.VEO_WORKSPACE_ENABLED === 'true'
+                ? conversations : Number(job.conversation_count || 0) + conversations,
             message_count: Number(job.message_count || 0) + rows.length,
             chunk_count: nextChunkCount,
             attempt_count: 0,
@@ -545,12 +562,15 @@ export async function processOneConversationExportBatch(
             claimed_at: null,
             completed_at: complete ? now : null
         };
-        const { error: updateError } = await supabase
+        const { data: checkpoint, error: updateError } = await supabase
             .from('conversation_export_jobs')
             .update(update)
             .eq('id', job.id)
-            .eq('claim_token', job.claim_token);
+            .eq('claim_token', job.claim_token)
+            .gt('expires_at', now)
+            .select('id').maybeSingle();
         if (updateError) throw updateError;
+        if (!checkpoint) throw new Error('Export expired or its lease changed before checkpoint.');
 
         return { jobId: job.id, complete, processedItems, conversations, messages: rows.length };
     } catch (batchError) {

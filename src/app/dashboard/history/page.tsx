@@ -1,5 +1,7 @@
 'use client';
 
+import DirectImage from 'next/image';
+import { invalidateRequests } from '@/lib/request-gate';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     AlertTriangle,
@@ -219,7 +221,7 @@ export default function HistoryPage() {
         }
     }, [selectedPageId, page, pageSize, kind, statusFilter, actorId, dateFrom, dateTo, search]);
 
-    useEffect(() => { void fetchHistory(); return () => { currentRequest.current?.abort(); generation.current++; }; }, [fetchHistory]);
+    useEffect(() => { void fetchHistory(); return () => { currentRequest.current?.abort(); invalidateRequests(generation); }; }, [fetchHistory]);
 
     const selectedPage = useMemo(() => pages.find((candidate) => candidate.id === selectedPageId), [pages, selectedPageId]);
 
@@ -407,7 +409,7 @@ function ActivityRows({ item, expanded, onToggle, errors, errorTotal, errorsLoad
                 </td>
                 <td>
                     <div className="flex items-center gap-2">
-                        {item.actor?.image ? <img src={item.actor.image} alt="" loading="lazy" decoding="async" width={28} height={28} className="h-7 w-7 rounded-full border border-slate-200 object-cover" /> : <span className="flex h-7 w-7 items-center justify-center rounded-full border border-slate-200 bg-slate-50"><User className="h-4 w-4" /></span>}
+                        {item.actor?.image ? <DirectImage unoptimized src={item.actor.image} alt="" loading="lazy" decoding="async" width={28} height={28} className="h-7 w-7 rounded-full border border-slate-200 object-cover" /> : <span className="flex h-7 w-7 items-center justify-center rounded-full border border-slate-200 bg-slate-50"><User className="h-4 w-4" /></span>}
                         <span><span className="block text-xs font-bold">{actorLabel}</span>{item.actor?.email && item.actor.name && <span className="block font-mono text-[10px] text-gray-500">{item.actor.email}</span>}</span>
                     </div>
                 </td>

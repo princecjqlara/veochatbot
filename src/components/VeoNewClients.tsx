@@ -34,7 +34,7 @@ export default function VeoNewClients({ scope, pages, initialContactId = '', onO
             } catch (e: any) { if (!c.signal.aborted) { if ([401, 403].includes(e.status)) setData(null);setReadError(true);setMessage(e.message); } } finally { if (!c.signal.aborted) setLoading(false); }
         }, delay);
         return () => { clearTimeout(timer);c.abort(); };
-    }, [view, search, page, offset, version]);
+    }, [scope.user_id, view, search, page, offset, version]);
     async function save(body: any) {
         const key = JSON.stringify(body);if (!requests.current.has(key)) requests.current.set(key, crypto.randomUUID());
         setBusy(true);setMessage('');

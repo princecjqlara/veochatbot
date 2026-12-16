@@ -1,5 +1,6 @@
 'use client';
 
+import DirectImage from 'next/image';
 import { useSession } from 'next-auth/react';
 import { useEffect, useState } from 'react';
 import { Page } from '@/types';
@@ -125,7 +126,7 @@ export default function SettingsPage() {
                 </div>
                 <div className="flex items-center gap-6">
                     {session?.user?.image ? (
-                        <img
+                        <DirectImage unoptimized width={64} height={64}
                             src={session.user.image}
                             alt={session.user.name || 'Profile'}
                             className="w-16 h-16 border-2 border-black"

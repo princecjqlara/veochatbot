@@ -300,6 +300,22 @@ describe('workflow automations', () => {
         });
     });
 
+    it.each([null, '2026-07-28T02:00:00.000Z', '2026-07-29T04:00:00.000Z'])(
+        'does not extend the customer window using a recent Page action (inbound %s)', async lastInbound => {
+            const { supabase, stateUpdates } = createWorkflowSupabaseMock({ states: [{
+                id: 'state_1', automation_id: 'automation_1', contact_id: 'contact_1', status: 'active',
+                current_step_index: 0, next_step_at: '2026-07-29T02:30:00.000Z',
+                workflow_automations: { ...automation, pages: { fb_page_id: 'fb_page_1', access_token: 'token_1' } },
+                contacts: { id: 'contact_1', page_id: 'page_1', psid: 'psid_1', name: 'Juan',
+                    last_interaction_at: '2026-07-29T02:29:00.000Z', last_inbound_at: lastInbound }
+            }] });
+            await processDueFollowUpAutomationSteps({ supabase, now: new Date('2026-07-29T02:30:00.000Z') });
+            expect(stateUpdates[0]).toMatchObject({ status: 'stopped', stopped_reason: 'outside_standard_reply_window' });
+            expect(mocks.sendMessage).not.toHaveBeenCalled();
+            expect(mocks.sendMessengerMediaAttachment).not.toHaveBeenCalled();
+        }
+    );
+
     it('sends a due follow-up step and schedules the next interval', async () => {
         const { supabase, stateUpdates } = createWorkflowSupabaseMock({
             states: [{
@@ -318,7 +334,7 @@ describe('workflow automations', () => {
                     page_id: 'page_1',
                     psid: 'psid_1',
                     name: 'Juan Dela Cruz',
-                    last_interaction_at: '2026-07-29T02:00:00.000Z'
+                    last_inbound_at: '2026-07-29T02:00:00.000Z', last_interaction_at: '2026-07-29T02:00:00.000Z'
                 }
             }]
         });
@@ -350,7 +366,7 @@ describe('workflow automations', () => {
             current_step_index: 0, next_step_at: '2026-07-29T02:30:00.000Z',
             workflow_automations: { ...automation, pages: { fb_page_id: 'fb_page_1', access_token: 'token_1' } },
             contacts: { id: 'contact_1', page_id: 'page_1', psid: 'psid_1', name: 'Juan',
-                last_interaction_at: '2026-07-29T02:00:00.000Z', pipeline_stage: 'engaged', pipeline_stage_source: 'chatbot' }
+                last_inbound_at: '2026-07-29T02:00:00.000Z', last_interaction_at: '2026-07-29T02:00:00.000Z', pipeline_stage: 'engaged', pipeline_stage_source: 'chatbot' }
         }] });
         const result = await processDueFollowUpAutomationSteps({ supabase, now: new Date('2026-07-29T02:30:00.000Z') });
         expect(result).toMatchObject({ sent: 0, stopped: 1, errors: 0 });
@@ -368,7 +384,7 @@ describe('workflow automations', () => {
                 media_url: 'https://example.com/video.mp4', media_type: 'video' }],
                 pages: { fb_page_id: 'fb_page_1', access_token: 'token_1' } },
             contacts: { id: 'contact_1', page_id: 'page_1', psid: 'psid_1', name: 'Juan',
-                last_interaction_at: '2026-07-29T02:00:00.000Z' }
+                last_inbound_at: '2026-07-29T02:00:00.000Z', last_interaction_at: '2026-07-29T02:00:00.000Z' }
         }] });
         const result = await processDueFollowUpAutomationSteps({ supabase, now: new Date('2026-07-29T02:30:00.000Z') });
         expect(result).toMatchObject({ sent: 0, stopped: 1, errors: 0 });
@@ -383,7 +399,7 @@ describe('workflow automations', () => {
             current_step_index: 0, next_step_at: '2026-07-29T02:30:00.000Z',
             workflow_automations: { ...automation, pages: { fb_page_id: 'fb_page_1', access_token: 'token_1' } },
             contacts: { id: 'contact_1', page_id: 'page_1', psid: 'psid_1', name: 'Juan',
-                last_interaction_at: '2026-07-29T02:00:00.000Z', pipeline_stage: 'collecting_details', pipeline_stage_source: source }
+                last_inbound_at: '2026-07-29T02:00:00.000Z', last_interaction_at: '2026-07-29T02:00:00.000Z', pipeline_stage: 'collecting_details', pipeline_stage_source: source }
         }] });
         const result = await processDueFollowUpAutomationSteps({ supabase, now: new Date('2026-07-29T02:30:00.000Z') });
         expect(result).toMatchObject({ sent: 0, stopped: 1 });
@@ -416,7 +432,7 @@ describe('workflow automations', () => {
                     page_id: 'page_1',
                     psid: 'psid_1',
                     name: 'Juan Dela Cruz',
-                    last_interaction_at: '2026-07-29T02:00:00.000Z'
+                    last_inbound_at: '2026-07-29T02:00:00.000Z', last_interaction_at: '2026-07-29T02:00:00.000Z'
                 }
             }]
         });
@@ -474,7 +490,7 @@ describe('workflow automations', () => {
                     page_id: 'page_1',
                     psid: 'psid_1',
                     name: 'Juan Dela Cruz',
-                    last_interaction_at: '2026-07-29T02:00:00.000Z'
+                    last_inbound_at: '2026-07-29T02:00:00.000Z', last_interaction_at: '2026-07-29T02:00:00.000Z'
                 }
             }]
         });

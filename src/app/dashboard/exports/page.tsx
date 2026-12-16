@@ -148,7 +148,8 @@ export default function ExportsPage() {
                     </div>
                     <p className="text-sm text-gray-600 mt-2">
                         Conversation exports are shared with Page members, continue in the background,
-                        and remain available for 7 days.
+                        and remain available for 7 days. New VEO exports include the inbox and verified archived messages.
+                        Previously cleared message contents cannot be recovered.
                     </p>
                 </div>
                 <button

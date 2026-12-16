@@ -5,7 +5,7 @@ import { recordOutboundMessageEvent } from './outbound-message-events';
 import { isPipelineClosedForAutomation } from './contact-pipeline';
 import { assertMessengerAutomationDeliveryAllowed, ChatbotDeliveryStoppedError } from './chatbot-delivery';
 
-const STANDARD_REPLY_WINDOW_MS = 24 * 60 * 60 * 1000;
+import { canAutomateReply } from './human-agent-window';
 const MAX_FOLLOW_UP_STEPS = 10;
 const MAX_STEP_DELAY_MINUTES = 10080;
 
@@ -107,13 +107,6 @@ export function normalizeWorkflowKeyword(value: string): string {
 export function workflowTextMatchesCode(messageText: string, code: string | null | undefined): boolean {
     if (!code) return false;
     return normalizeWorkflowKeyword(messageText) === normalizeWorkflowKeyword(code);
-}
-
-function isWithinStandardReplyWindow(lastInteractionAt: string | null | undefined, now: Date): boolean {
-    if (!lastInteractionAt) return false;
-    const lastInteractionTime = new Date(lastInteractionAt).getTime();
-    if (!Number.isFinite(lastInteractionTime)) return false;
-    return now.getTime() - lastInteractionTime <= STANDARD_REPLY_WINDOW_MS;
 }
 
 function addMinutes(date: Date, minutes: number): string {
@@ -524,7 +517,7 @@ export async function processDueFollowUpAutomationSteps(params: {
                 continue;
             }
 
-            if (!isWithinStandardReplyWindow(contact.last_interaction_at, now)) {
+            if (!canAutomateReply(contact.last_inbound_at, now)) {
                 await updateAutomationState(supabase, state.id, {
                     status: 'stopped',
                     stopped_at: now.toISOString(),
@@ -552,11 +545,16 @@ export async function processDueFollowUpAutomationSteps(params: {
                 continue;
             }
 
-            const checkDelivery = () => assertMessengerAutomationDeliveryAllowed({
-                supabase, pageId: automation.page_id, facebookPageId: page.fb_page_id,
-                accessToken: page.access_token, contactId: contact.id, psid: contact.psid,
-                anchorInboundAt: contact.last_inbound_at || undefined
-            });
+            const checkDelivery = async () => {
+                await assertMessengerAutomationDeliveryAllowed({
+                    supabase, pageId: automation.page_id, facebookPageId: page.fb_page_id,
+                    accessToken: page.access_token, contactId: contact.id, psid: contact.psid,
+                    anchorInboundAt: contact.last_inbound_at
+                });
+                if (!canAutomateReply(contact.last_inbound_at, params.now ?? new Date())) {
+                    throw new ChatbotDeliveryStoppedError('Automated response window ended');
+                }
+            };
             if (messageToSend) {
                 await checkDelivery();
                 const sendResult = await sendMessage(

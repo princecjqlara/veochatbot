@@ -1,3 +1,4 @@
+import { canAutomateReply } from './human-agent-window';
 import { getConversationForPsid, sendMessage, sendMessengerGenericCarousel } from '@/lib/facebook';
 import {
     createChatbotMediaPublicViewUrl,
@@ -97,16 +98,8 @@ export function getAutomatedFollowUpMessagingType(
     scheduleType: FollowUpJob['schedule_type'],
     anchorInboundAt: string,
     now: Date = new Date()
-): 'RESPONSE' | 'HUMAN_AGENT' | null {
-    const elapsed = now.getTime() - new Date(anchorInboundAt).getTime();
-    if (!Number.isFinite(elapsed) || elapsed < 0) return null;
-    if (scheduleType === 'response') {
-        return elapsed < RESPONSE_WINDOW_MS - RESPONSE_SAFETY_MS ? 'RESPONSE' : null;
-    }
-    if (scheduleType === 'human_agent') {
-        return elapsed < HUMAN_AGENT_WINDOW_MS - RESPONSE_SAFETY_MS ? 'HUMAN_AGENT' : null;
-    }
-    return null;
+): 'RESPONSE' | null {
+    return scheduleType === 'response' && canAutomateReply(anchorInboundAt, now) ? 'RESPONSE' : null;
 }
 
 export async function cancelPendingChatbotFollowUps(input: {
@@ -158,7 +151,8 @@ export async function scheduleChatbotFollowUps(input: {
 
     const now = input.now || new Date();
     const anchor = new Date(input.anchorInboundAt);
-    if (!Number.isFinite(anchor.getTime())) return 0;
+    const age = now.getTime() - anchor.getTime();
+    if (!Number.isFinite(age) || age < 0 || age >= HUMAN_AGENT_WINDOW_MS - RESPONSE_SAFETY_MS) return 0;
     await cancelPendingChatbotFollowUps({
         supabase: input.supabase,
         pageId: input.pageId,
@@ -200,7 +194,7 @@ export async function scheduleChatbotFollowUps(input: {
             page_id: input.pageId,
             contact_id: input.contact.id,
             anchor_inbound_at: input.anchorInboundAt,
-            schedule_type: 'human_agent',
+            schedule_type: 'manual_human_agent',
             purpose: 'scheduled',
             timing_context: null,
             sequence_index: index,
@@ -208,7 +202,11 @@ export async function scheduleChatbotFollowUps(input: {
             message_text: 'AI-generated from conversation at send time',
             status: 'pending'
         }));
-    const jobs = [...quickJobs, ...bestTimeJobs].filter((job) => new Date(job.due_at).getTime() > now.getTime())
+    const jobs = [...quickJobs, ...bestTimeJobs].filter(job => {
+        const due = Date.parse(job.due_at);
+        const windowMs = job.schedule_type === 'response' ? RESPONSE_WINDOW_MS : HUMAN_AGENT_WINDOW_MS;
+        return due > now.getTime() && due < anchor.getTime() + windowMs - RESPONSE_SAFETY_MS;
+    })
         .map(job => ({ ...job, automation_epoch: scopedState?.automation_epoch || 0,
             policy_revision: input.config.policy_revision || 1 }));
     if (jobs.length === 0) return pricingSchedule.scheduled;
@@ -281,6 +279,16 @@ export async function processDueChatbotFollowUps(input: {
                 result.cancelled++;
                 continue;
             }
+            // Historical direct HUMAN_AGENT jobs can only become staff drafts.
+            const staffDraft = job.schedule_type === 'manual_human_agent' || job.schedule_type === 'human_agent';
+            const age = now.getTime() - Date.parse(job.anchor_inbound_at);
+            if (!Number.isFinite(age) || age < 0 || age >= HUMAN_AGENT_WINDOW_MS - RESPONSE_SAFETY_MS ||
+                (staffDraft && job.purpose === 'pricing_promotion')) {
+                await markJob(supabase, job.id, { status: 'cancelled', claimed_at: null,
+                    cancelled_at: now.toISOString(), error_message: 'Outside permitted follow-up window or purpose' });
+                result.cancelled++;
+                continue;
+            }
             const loadDeliveredCopy = async (): Promise<string[]> => {
                 const previous = await supabase.from('chatbot_follow_up_jobs').select('id,message_text,message_id')
                     .eq('page_id', job.page_id).eq('contact_id', job.contact_id)
@@ -309,7 +317,7 @@ export async function processDueChatbotFollowUps(input: {
             if (config && usesSalesAssistant(config) && job.purpose !== 'form_submission') {
                 const limit = salesSettings(config.sales_assistant_settings).max_follow_ups;
                 const permitted = !(job.purpose === 'pricing_promotion' && !chatbotPricingEnabled(config)) &&
-                    (job.schedule_type === 'manual_human_agent' || getAutomatedFollowUpMessagingType(job.schedule_type, job.anchor_inbound_at, now) === 'RESPONSE');
+                    (staffDraft || getAutomatedFollowUpMessagingType(job.schedule_type, job.anchor_inbound_at, now) === 'RESPONSE');
                 if (!supabase.rpc) throw new Error('Sales assistant migration is required');
                 const reservation = permitted ? await supabase.rpc('reserve_chatbot_sales_follow_up', { p_page_id: job.page_id, p_contact_id: job.contact_id,
                     p_anchor: job.anchor_inbound_at, p_job_id: job.id, p_max: limit }) : { data: false, error: null };
@@ -320,7 +328,7 @@ export async function processDueChatbotFollowUps(input: {
                 }
             }
             const anchorTime = new Date(job.anchor_inbound_at).getTime();
-            const latestInboundTime = new Date(contact?.last_inbound_at || contact?.last_interaction_at || 0).getTime();
+            const latestInboundTime = Date.parse(contact?.last_inbound_at || '');
             const messagingType = getAutomatedFollowUpMessagingType(
                 job.schedule_type,
                 job.anchor_inbound_at,
@@ -331,12 +339,13 @@ export async function processDueChatbotFollowUps(input: {
                 state?.status === 'stopped' || isPipelineClosedForAutomation(contact?.pipeline_stage, contact?.pipeline_stage_source, config) ||
                 (isCommercialVideoIntake(config) && ((job.automation_epoch || 0) !== (state?.automation_epoch || 0) ||
                     (job.policy_revision || 1) !== (config.policy_revision || 1))) ||
-                latestInboundTime > anchorTime ||
+                !Number.isFinite(latestInboundTime) || latestInboundTime > anchorTime ||
+                (staffDraft && latestInboundTime !== anchorTime) ||
                 (job.purpose === 'first_day_adaptive' && config?.follow_up_first_day_mode !== 'adaptive') ||
                 (job.schedule_type === 'response' && job.purpose === 'scheduled' &&
                     config?.follow_up_first_day_mode === 'adaptive' &&
                     Date.parse(contact?.first_interaction_at || '') === anchorTime) ||
-                (!messagingType && job.schedule_type !== 'manual_human_agent' && job.purpose !== 'pricing_promotion')) {
+                (!messagingType && !staffDraft && job.purpose !== 'pricing_promotion')) {
                 if (state?.status === 'stopped' || isPipelineClosedForAutomation(contact?.pipeline_stage, contact?.pipeline_stage_source, config)) {
                     await cancelPendingChatbotFollowUps({ supabase, pageId: job.page_id, contactId: job.contact_id,
                         reason: 'Contact stopped or handed off', now });
@@ -498,7 +507,7 @@ export async function processDueChatbotFollowUps(input: {
             }
             const quote = getPricingQuoteContext({ config, pageId: page.fb_page_id, history: conversationHistory,
                 collectedDetails: state?.collected_details || {}, hasClearRequest: request.has_clear_request });
-            // Promotional catalogs use RESPONSE only, including when the ordinary scheduler permits HUMAN_AGENT.
+            // Promotional catalogs use RESPONSE only, never the manual support window.
             if (chatbotPricingEnabled(config) && job.purpose === 'pricing_promotion' && job.schedule_type === 'response' && messagingType === 'RESPONSE') {
                 pricingOffer = await reservePricingOffer(supabase, { pageId: job.page_id, contactId: job.contact_id,
                     sourceKey: 'follow-up:' + job.id, followUp: true, quoteEligible: quote.eligible, durationSeconds: quote.durationSeconds,
@@ -625,11 +634,12 @@ export async function processDueChatbotFollowUps(input: {
             }
             if (!await recheckAdaptiveTiming()) continue;
 
-            if (job.schedule_type === 'manual_human_agent') {
+            if (staffDraft) {
                 await markJob(supabase, job.id, {
                     status: 'ready_manual',
+                    schedule_type: 'manual_human_agent',
                     message_text: personalizedMessage,
-                    media_asset_id: selectedMedia?.id || null,
+                    media_asset_id: null,
                     claimed_at: null,
                     error_message: null
                 });
@@ -653,11 +663,13 @@ export async function processDueChatbotFollowUps(input: {
             if (!pricingOffer && hasRepeatedChatbotCopy(messageParts, await loadDeliveredCopy(), { allowRepeatedFormsAndSamples: isCommercialVideoIntake(config) })) {
                 throw new ChatbotFollowUpRepeatedError('Another follow-up already delivered this copy; duplicate cancelled');
             }
-            const followUpSourceName = job.schedule_type === 'human_agent'
-                ? 'AI Chatbot day 2-7 follow-up'
-                : 'AI Chatbot quick follow-up';
+            const followUpSourceName = 'AI Chatbot quick follow-up';
             let lastSendResult: { message_id: string } | null = null;
             const checkDelivery = () => {
+                if (!getAutomatedFollowUpMessagingType(job.schedule_type, job.anchor_inbound_at, input.now || new Date()) ||
+                    !canAutomateReply(freshContact.last_inbound_at, input.now || new Date())) {
+                    throw new ChatbotDeliveryStoppedError('Automated response window ended');
+                }
                 const clock = (input.now || new Date()).getTime();
                 if (job.purpose === 'first_day_adaptive' &&
                     (clock >= firstDayDeadline(anchorTime) || nextFirstDayWakingTime(clock) !== clock)) {
@@ -685,7 +697,7 @@ export async function processDueChatbotFollowUps(input: {
                     await assertPricingOfferActive(supabase, pricingOffer);
                 }
                 const isFinalPart = partIndex === messageParts.length - 1;
-                const sendArgs: Parameters<typeof sendMessage> = [page.fb_page_id, page.access_token, contact.psid, message, messagingType || 'RESPONSE'];
+                const sendArgs: Parameters<typeof sendMessage> = [page.fb_page_id, page.access_token, contact.psid, message, 'RESPONSE'];
                 const buttons = [
                         ...(controls?.buttons || []).map(button => ({ type: 'POSTBACK' as const, text: button.title, payload: button.payload })),
                         ...(selectedDriveFolder && isFinalPart ? [{
@@ -719,7 +731,7 @@ export async function processDueChatbotFollowUps(input: {
                     sourceName: messageParts.length > 1
                         ? `${followUpSourceName} (${partIndex + 1}/${messageParts.length})`
                         : followUpSourceName,
-                    messageKind: messagingType || 'RESPONSE'
+                    messageKind: 'RESPONSE'
                 });
             };
             for (let partIndex = 0; partIndex < messageParts.length - (deferQuestion ? 1 : 0); partIndex++) {
@@ -740,7 +752,7 @@ export async function processDueChatbotFollowUps(input: {
                             imageUrl: file.thumbnail_url || undefined,
                             buttonTitle: file.media_type === 'image' ? 'View image' : 'Watch video'
                         })),
-                        messagingType || 'RESPONSE'
+                        'RESPONSE'
                     );
                     await recordOutboundMessageEvent(supabase, {
                         pageId: job.page_id,
@@ -751,7 +763,7 @@ export async function processDueChatbotFollowUps(input: {
                         sourceName: selectedDriveFiles.length > 1
                             ? `AI Chatbot follow-up Drive carousel (${selectedDriveFiles.length} cards)`
                             : `AI Chatbot follow-up Drive card: ${selectedDriveFiles[0].name}`,
-                        messageKind: `${messagingType || 'RESPONSE'} Drive media ${selectedDriveFiles.length > 1 ? 'carousel' : 'card'}`
+                        messageKind: `RESPONSE Drive media ${selectedDriveFiles.length > 1 ? 'carousel' : 'card'}`
                     });
                     deliveredSampleIds.push(...selectedDriveFiles.map(file => file.knowledge_document_id).filter((id): id is string => !!id));
                     result.mediaSent += 1;
@@ -783,7 +795,7 @@ export async function processDueChatbotFollowUps(input: {
                             page.access_token,
                             contact.psid,
                             cards,
-                            messagingType || 'RESPONSE'
+                            'RESPONSE'
                         );
                         await recordOutboundMessageEvent(supabase, {
                             pageId: job.page_id,
@@ -795,8 +807,8 @@ export async function processDueChatbotFollowUps(input: {
                                 ? `AI Chatbot follow-up media carousel (${selectedMediaItems.length} cards)`
                                 : `AI Chatbot follow-up media card: ${selectedMediaItems[0].title}`,
                             messageKind: selectedMediaItems.length > 1
-                                ? `${messagingType || 'RESPONSE'} media carousel`
-                                : `${messagingType || 'RESPONSE'} media card`
+                                ? `RESPONSE media carousel`
+                                : `RESPONSE media card`
                         });
                         deliveredSampleIds.push(...selectedMediaItems.map(media => media.knowledge_document_id).filter((id): id is string => !!id));
                         result.mediaSent += 1;

@@ -58,7 +58,7 @@ export function createEngine({manifest,state,persist,invoke,clock=()=>new Date()
                 let result;try{result=await invoke(job,controller.signal,{runId});}catch{result={status:'failed',httpStatus:null,retryDelay:0};}
                 const finished=clock(),failures=result.status==='failed'?(prior?.failures||0)+1:0;
                 if(job.path==='/api/cron/database-health'){
-                    if(result.workHints)state.workHints=result.workHints;else delete state.workHints;
+                    if(result.status==='succeeded'&&result.workHints)state.workHints=result.workHints;else delete state.workHints;
                 }
                 state.jobs[job.path]={...state.jobs[job.path],...result,finishedAt:finished.toISOString(),failures,
                     retryAfter:finished.getTime()+Math.max(result.retryDelay||0,failures?Math.min((job.maxBackoffSeconds||900)*1000,60000*2**Math.min(failures-1,4)):0)};

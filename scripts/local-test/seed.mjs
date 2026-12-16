@@ -71,8 +71,11 @@ try{
     for(const bucket of ['veo-event-archives','veo-event-archive-backups'])await files.upload(bucket,archive.object_path,compressed,'application/gzip');
     const {archive_number:ignored,...fields}=archive;
     const names=Object.keys(fields).filter(name=>!['archive_number'].includes(name));
+    await db.query('BEGIN');
     const inserted=(await db.query('INSERT INTO app_private.veo_event_archives('+names.map(ident).join(',')+') SELECT '+names.map(ident).join(',')+' FROM json_populate_record(NULL::app_private.veo_event_archives,$1::json) RETURNING archive_number',[JSON.stringify(fields)])).rows[0];
     for(let ordinal=0;ordinal<restored.records.length;ordinal++)await db.query('INSERT INTO app_private.veo_event_archive_keys VALUES($1,$2,$3)',[encodeEventKey(JSON.parse(restored.records[ordinal]).event_key),inserted.archive_number,ordinal]);
+    await db.query('SELECT app_private.veo_project_history($1,$2)',[inserted.archive_number,restored.records]);
+    await db.query('COMMIT');
     await save(path.join(ROOT,'accounts.json'),credentials);
     await save(path.join(ROOT,'fixture.json'),{tenantA,tenantB,ownerA,memberA,ownerB,pageA,pageB,contactA,contactB,archiveKey:JSON.parse(restored.records[0]).event_key,archiveId:archive.id});
     report.archive={id:archive.id,rows:restored.records.length,compressed_sha256:archive.compressed_sha256,raw_sha256:archive.raw_sha256};

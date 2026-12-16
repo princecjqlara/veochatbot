@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 const m = vi.hoisted(() => ({ rpc: vi.fn(), from: vi.fn(), verifyMapping: vi.fn(), jaucianRead: vi.fn(), directory: vi.fn() }));
 vi.mock('@/lib/supabase', () => ({ getSupabaseAdmin: () => m }));
@@ -7,7 +7,8 @@ vi.mock('@/lib/veo-jaucian', () => ({ verifyWorkerMapping: m.verifyMapping, jauc
 vi.mock('@/lib/veo-account-directory', () => ({ loadVeoAccountDirectory: m.directory }));
 import { GET, POST } from './route';
 import { philippineDate } from '@/lib/veo-workspace';
-afterEach(() => { vi.clearAllMocks();m.from.mockReset(); });
+beforeEach(() => { vi.stubEnv('VEO_CUSTOMER_SHARDS_ENABLED','false'); });
+afterEach(() => { vi.clearAllMocks();m.from.mockReset();vi.unstubAllEnvs(); });
 
 const clientId='00000000-0000-4000-8000-000000000001',pageId='00000000-0000-4000-8000-000000000002';
 function contactReads(failure?: string, foreignPage=false) {
@@ -18,6 +19,25 @@ function contactReads(failure?: string, foreignPage=false) {
         return q;
     });
 }
+it('routes financial history once and preserves seller filtering and lifetime value',async()=>{
+    vi.stubEnv('VEO_CUSTOMER_SHARDS_ENABLED','true');
+    contactReads();
+    const orders=['owner','elsewhere'].map(seller_id=>({seller_id,id:seller_id,tenant_id:'tenant',
+        page_id:pageId,contact_id:clientId,currency:'PHP',paid_minor:120}));
+    const payments=orders.map(order=>({order_id:order.id,page_id:pageId,amount_minor:120}));
+    m.rpc.mockImplementation(async name=>{
+        if(name==='veo_access_context')return {data:{user_id:'owner',tenant_id:'tenant',role:'member',
+            launch_at:new Date(Date.now()-86400000).toISOString(),page_ids:[pageId]}};
+        if(name==='veo_profile_detail_access')return {data:{branch_worker_ids:['owner']}};
+        if(name==='veo_customer_route')return {data:{tenant:'tenant',page:pageId,customer:clientId,
+            owner:null,workers:['owner'],body:JSON.stringify({orders,payments,closed_deals:[]})}};
+        return {data:{payments:[]}};
+    });
+    const response=await GET(new NextRequest('https://veo.test/api/workspace?contact_id='+clientId));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({orders:[orders[0]],payments:[payments[0]],lifetime_value:{PHP:120}});
+    expect(m.from.mock.calls.map(([name])=>name)).not.toContain('veo_order_facts');
+});
 it('reports a temporary client read as retryable and permits a fresh authorized reload',async()=>{
     const request=()=>new NextRequest('https://veo.test/api/workspace?contact_id='+clientId);
     contactReads('contacts');const failed=await GET(request());expect(failed.status).toBe(503);expect(failed.headers.get('Retry-After')).toBe('30');

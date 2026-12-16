@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getChatbotSalesStopReason } from '@/lib/chatbot-sales-stop';
 import { receiveWorkspaceEvents } from '@/lib/veo-events';
 import { wakeWorkspaceEvents } from '@/lib/veo-event-wake';
-import { veoEventReplay } from '@/lib/veo-event-context';
+import { veoEventReplay, type ReplayFailureStage } from '@/lib/veo-event-context';
 import { syncMessengerStageHistory } from '@/lib/messenger-stage-sync';
+import { canAutomateReply } from '@/lib/human-agent-window';
 import { messengerTimestamp } from '@/lib/messenger-timestamp';
 import { getSupabaseAdmin } from '@/lib/supabase';
 import { verifyWebhookSignature, sendMessage, sendMessengerGenericCarousel, getConversationForPsid, getUserProfile } from '@/lib/facebook';
@@ -153,8 +154,10 @@ export async function POST(request: NextRequest) {
         ? crypto.randomUUID()
         : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
+    const replay = veoEventReplay.getStore() === true;
     const logPrefix = `[FB_WEBHOOK][${requestId}]`;
     const logInfo = (message: string, data?: unknown) => {
+        if (replay) return;
         if (data !== undefined) {
             console.log(`${logPrefix} ${message}`, data);
             return;
@@ -195,6 +198,11 @@ export async function POST(request: NextRequest) {
         const data = JSON.parse(body);
         const supabase = getSupabaseAdmin();
         let hadCriticalFailure = false;
+        let failureStage = '';
+        const fail = (stage: ReplayFailureStage) => {
+            hadCriticalFailure = true;
+            failureStage ||= stage;
+        };
 
         let processedEntries = 0;
         let processedEvents = 0;
@@ -245,7 +253,7 @@ export async function POST(request: NextRequest) {
                         pageId,
                         error: pageError.message
                     });
-                    hadCriticalFailure = true;
+                    fail('page');
                     continue;
                 }
 
@@ -469,12 +477,17 @@ export async function POST(request: NextRequest) {
 
                         if (eventType === 'referral') {
                             try { await captureStandaloneAdReferral(supabase, page.id, pageId, event); }
-                            catch { hadCriticalFailure = true; logWarn('Ad referral touch could not be saved', { pageId }); }
+                            catch { fail('referral'); logWarn('Ad referral touch could not be saved', { pageId }); }
                             continue;
                         }
 
                         let interactionTime = new Date();
-                        const rawTimestamp = event.timestamp;
+                        const rawTimestamp = event.timestamp ?? (replay ? entry.time : undefined);
+                        if (replay && messengerTimestamp(rawTimestamp) == null) {
+                            // Keep invalid records available for investigation. Never renew their window.
+                            fail('timestamp');
+                            continue;
+                        }
                         if (rawTimestamp !== undefined && rawTimestamp !== null) {
                             const normalized = messengerTimestamp(rawTimestamp);
                             const parsedTime = normalized == null ? null : new Date(normalized);
@@ -513,7 +526,53 @@ export async function POST(request: NextRequest) {
                                 senderId,
                                 error: existingContactError.message
                             });
-                            hadCriticalFailure = true;
+                            fail('contact_read');
+                            continue;
+                        }
+
+                        const superseded = Date.parse(existingContact?.last_inbound_at || '') > interactionTime.getTime();
+                        if (replay && (superseded || !canAutomateReply(interactionAt))) {
+                            // Ingest already advances contact clocks atomically for customer messages.
+                            // A late postback can still need a contact. Never overwrite a concurrent insert.
+                            let historical: { id: string } | null = existingContact;
+                            if (!historical) {
+                                const saved = await supabase.from('contacts').upsert({
+                                    page_id: page.id, psid: senderId, first_interaction_at: interactionAt,
+                                    last_interaction_at: interactionAt,
+                                    ...(['message','postback'].includes(eventType) ? { last_inbound_at: interactionAt } : {})
+                                }, { onConflict: 'page_id,psid', ignoreDuplicates: true }).select('id').maybeSingle();
+                                if (saved.error || !saved.data) {
+                                    fail('contact_save');
+                                    continue;
+                                }
+                                historical = saved.data;
+                            }
+                            try {
+                                await captureContactAdSource(supabase, { pageId: page.id, pageFacebookId: pageId,
+                                    contactId: historical.id, event: { ...event, timestamp: rawTimestamp },
+                                    priorFirstAt: existingContact?.first_interaction_at });
+                            } catch { fail('ad_source'); }
+                            if (eventType === 'message' || eventType === 'postback') {
+                                try {
+                                    const text = resolveChatbotAction(event.message?.quick_reply?.payload || event.postback?.payload)?.message
+                                        || event.message?.text || event.postback?.title || event.postback?.payload;
+                                    const stop = typeof text === 'string' && classifyChatbotStopIntent(text, {
+                                        stopOnOptOut: true, stopOnRefusal: !superseded
+                                    });
+                                    if (stop) {
+                                        const state = await getChatbotContactState(supabase, page.id, historical.id);
+                                        if (state?.messenger_history_reset_at && Date.parse(state.messenger_history_reset_at) > interactionTime.getTime()) continue;
+                                        if (state?.status !== 'stopped') {
+                                            await saveChatbotContactState(supabase, {
+                                                pageId: page.id, contactId: historical.id, existingState: state, stopReason: stop,
+                                                inboundAt: superseded ? existingContact?.last_inbound_at : interactionAt
+                                            });
+                                        }
+                                    }
+                                    await cancelPendingChatbotFollowUps({ supabase, pageId: page.id, contactId: historical.id,
+                                        reason: stop || 'Customer replied', beforeAnchorInboundAt: stop ? undefined : interactionAt });
+                                } catch { fail('state'); }
+                            }
                             continue;
                         }
 
@@ -664,7 +723,7 @@ export async function POST(request: NextRequest) {
                                 senderId,
                                 error: contactUpsertError.message
                             });
-                            hadCriticalFailure = true;
+                            fail('contact_save');
                             continue;
                         }
 
@@ -677,7 +736,7 @@ export async function POST(request: NextRequest) {
                             } catch {
                                 // Ask Meta to retry the signed event; existing reply claims
                                 // remain responsible for avoiding duplicate bot deliveries.
-                                hadCriticalFailure = true;
+                                fail('ad_source');
                                 logWarn('Ad-source evidence could not be saved', { pageId, eventType });
                             }
                         }
@@ -808,7 +867,7 @@ export async function POST(request: NextRequest) {
                                     await assertMessengerAutomationDeliveryAllowed({
                                         supabase, pageId: page.id, facebookPageId: pageId,
                                         accessToken: page.access_token, contactId: contact.id,
-                                        psid: senderId, anchorInboundAt: interactionAt
+                                        psid: senderId, anchorInboundAt: interactionAt, enforceReplyWindow: replay
                                     });
                                     const sendResult = await sendMessage(
                                         pageId,
@@ -1016,7 +1075,7 @@ export async function POST(request: NextRequest) {
                                         }
                                     } catch (conversationError) {
                                         conversationAuditFailed = true;
-                                        hadCriticalFailure = true;
+                                        fail('history');
                                         logWarn('Could not verify live Lead Center stage; skipping automatic reply safely', {
                                             pageId,
                                             senderId,
@@ -1069,7 +1128,7 @@ export async function POST(request: NextRequest) {
                                         }
                                     } catch (stateError) {
                                         stateStopReason = 'manual';
-                                        hadCriticalFailure = true;
+                                        fail('state');
                                         logWarn('Chatbot state is unavailable; skipping automatic reply safely', {
                                             pageId,
                                             senderId,
@@ -1167,7 +1226,7 @@ export async function POST(request: NextRequest) {
                                                 inboundAt: interactionAt
                                             });
                                         } catch (claimError) {
-                                            hadCriticalFailure = true;
+                                            fail('reply_claim');
                                             logWarn('Could not claim chatbot reply', {
                                                 pageId,
                                                 senderId,
@@ -1356,7 +1415,7 @@ export async function POST(request: NextRequest) {
                                             const checkDelivery = () => assertChatbotDeliveryAllowed({
                                                 supabase, pageId: page.id, facebookPageId: pageId,
                                                 accessToken: page.access_token, contactId: contact.id, psid: senderId,
-                                                anchorInboundAt: interactionAt,
+                                                anchorInboundAt: interactionAt, enforceReplyWindow: replay,
                                                 automationEpoch: replyAutomationEpoch,
                                                 policyRevision: chatbotConfig.policy_revision || 1
                                             });
@@ -1653,7 +1712,7 @@ export async function POST(request: NextRequest) {
                                             });
                                         } catch (chatbotError) {
                                             if (!lastOutboundMessageId && !(chatbotError instanceof ChatbotDeliveryStoppedError)) {
-                                                hadCriticalFailure = true;
+                                                fail('reply_send');
                                             }
                                             await finishChatbotReply(supabase, inboundMessageId, {
                                                 status: 'failed',
@@ -1766,7 +1825,7 @@ export async function POST(request: NextRequest) {
                         }
                         } catch (eventError) {
                             skippedEvents += 1;
-                            hadCriticalFailure = true;
+                            fail('event');
                             if (event.sender?.id === pageId && event.recipient?.id && event.message) {
                                 failedHandoffContacts.add(event.recipient.id);
                             }
@@ -1799,7 +1858,7 @@ export async function POST(request: NextRequest) {
                     error: 'Webhook processing partially failed',
                     message: 'One or more webhook operations failed. Returning 500 so Facebook can retry delivery.'
                 },
-                { status: 500 }
+                { status: 500, headers: replay ? { 'x-veo-failure-stage': failureStage } : undefined }
             );
         }
 

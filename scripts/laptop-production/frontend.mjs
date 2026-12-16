@@ -33,7 +33,7 @@ async function prepare() {
     for(const name of ['package-lock.json','postcss.config.js','tailwind.config.ts','next-env.d.ts'])await fs.copyFile(path.join(repo,name),path.join(directory,name));
     const pkg=await readJson(path.join(repo,'package.json'));
     await writeJson(path.join(directory,'package.json'),{name:pkg.name,version:pkg.version,private:true,
-        scripts:{build:'next build',start:'next start'},dependencies:pkg.dependencies,devDependencies:pkg.devDependencies});
+        scripts:{build:'next build',start:'next start'},dependencies:pkg.dependencies,devDependencies:pkg.devDependencies,overrides:pkg.overrides});
     const tsconfig=await readJson(path.join(repo,'tsconfig.json'));
     await writeJson(path.join(directory,'tsconfig.json'),{compilerOptions:tsconfig.compilerOptions,
         // auth.ts owns the shared next-auth type augmentation; it is typechecked,

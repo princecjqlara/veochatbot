@@ -42,6 +42,7 @@ export async function POST(
         })
         .eq('id', exportId)
         .eq('status', 'failed')
+        .gt('expires_at', new Date().toISOString())
         .select('id')
         .maybeSingle();
     if (error) return NextResponse.json({ message: error.message }, { status: 500 });

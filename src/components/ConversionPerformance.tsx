@@ -1,4 +1,5 @@
 'use client';
+import { invalidateRequests } from '@/lib/request-gate';
 import{useCallback,useEffect,useRef,useState}from'react';
 import AdCreativePreview from'./AdCreativePreview';
 import { HOURLY_REPORT_REFRESH_MS, useHourlyReportRefresh } from '@/lib/use-hourly-report-refresh';
@@ -29,7 +30,7 @@ export default function ConversionPerformance({query='range=today',compact=false
   catch(e){if(key===generation.current)setError((e as Error).message);}finally{if(key===generation.current){fetching.current=false;setLoading(false);}}
  },[query]);
  const loadRef=useRef(load);useEffect(()=>{loadRef.current=load;},[load]);
- useEffect(()=>{setData(null);void load();return()=>{generation.current++;};},[load]);
+ useEffect(()=>{setData(null);void load();return()=>{invalidateRequests(generation);};},[load]);
  useHourlyReportRefresh(()=>{if(!fetching.current)return loadRef.current();},automatic,query);
  const verify=useCallback(async(manual=true)=>{
   if(evidenceBusy.current)return;evidenceBusy.current=true;setRefreshing(true);const sourceQuery=query,skip:string[]=[];let successful=0,failed=0;

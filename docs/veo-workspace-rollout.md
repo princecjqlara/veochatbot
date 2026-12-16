@@ -1,5 +1,20 @@
 # VEO workspace
 
+## December 15 account change
+
+VEO and `veo-jaucian` are linked to the same Vercel team. The new bot origin is
+`https://veo-jaucian.vercel.app`. Its production settings use the existing
+workspace tenant, launch cutoff and six approved destinations. A fresh shared
+secret is stored in both projects. The November addresses below are historical.
+The original Jaucian deployment was not transferred.
+
+Run `node scripts/verify-jaucian-pair.mjs` from this app to check both project
+links, domain, build gate, production key inventory and sensitive settings.
+The command never decrypts values. A successful inventory still requires
+deployed authentication and read-only directory checks. Keep the existing
+workspace paused during preparation. Do not run initial workspace preparation
+on the launched tenant. It replaces credentials and changes workspace switches.
+
 The maintained Next.js application and Jaucian use the CRM's verified sales ledger as the sole source of new-period sales. Telegram posts and AI extractions do not create payments. Commission is calculated, never transferred.
 
 ## Preparation and launch

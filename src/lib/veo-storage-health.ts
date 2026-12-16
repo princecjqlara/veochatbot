@@ -62,7 +62,9 @@ export async function requireStorageForBulkImport(db: any) {
     const state = await requireStorageForOptionalWork(db);
     const limit = state.backend === 'local' && Number.isSafeInteger(state.database_budget_bytes) && state.database_budget_bytes > 0
         ? Math.floor(state.database_budget_bytes * 0.8) : 350_000_000;
-    if (!Number.isSafeInteger(state.database_bytes) || state.database_bytes <= 0 || state.database_bytes >= limit) {
+    if (!Number.isSafeInteger(state.database_bytes) || state.database_bytes <= 0 || state.database_bytes >= limit ||
+        ((state.growth !== undefined || (process.env.VEO_SHARD_02_READS === 'true' && state.backend !== 'local')) &&
+            (state.growth?.pause_imports !== false || state.growth?.owner_fresh !== true))) {
         throw Object.assign(Error('Historical imports are paused to reserve storage for live clients and receipts. Check Collection health or increase database capacity.'), {
             status: 503, code: 'STORAGE_ATTENTION'
         });

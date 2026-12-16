@@ -33,6 +33,41 @@ it('binds the shared VEO directory to CJ’s launched tenant and never selects c
     database({ veo_tenants: [{ id: tenant, owner_id: 'another-owner', launch_at: '2026-11-05T00:00:00Z' }] });
     await expect(connectedVeoTenant(tenant)).rejects.toMatchObject({ status: 403 });
 });
+it('chunks Page grants and recomputes inherited access after revocation and hierarchy changes', async () => {
+    const pages = Array.from({ length: 201 }, (_, i) => ({ id: String(i), veo_tenant_id: tenant, veo_enabled: true }));
+    const accounts = [
+        { user_id: member, tenant_id: tenant, active: true, role: 'member', parent_id: 'manager' },
+        { user_id: 'manager', tenant_id: tenant, active: true, role: 'manager', parent_id: '' }
+    ];
+    const grants = accounts.flatMap(a => pages.map(p => ({ user_id: a.user_id, page_id: p.id })));
+    const calls = database({
+        veo_tenants: [{ id: tenant, owner_id: CJ_OWNER_USER_ID, launch_at: '2026-11-05T00:00:00Z' }],
+        veo_accounts: accounts, users: accounts.map(a => ({ id: a.user_id, is_active: true })),
+        pages, user_pages: grants
+    });
+    const visible = async () => (await veoDirectory(tenant)).accounts[0].page_ids;
+    expect(await visible()).toEqual(pages.map(p => p.id));
+    expect(calls.filter(([table]) => table === 'user_pages')).toHaveLength(3);
+    grants.pop();
+    expect(await visible()).toEqual(pages.slice(0, -1).map(p => p.id));
+    accounts[1].parent_id = member;
+    expect(await visible()).toEqual([]);
+    accounts[1].active = false;
+    expect(await visible()).toEqual([]);
+});
+it('cancels a Jaucian membership lookup when the handoff deadline expires', async () => {
+    vi.stubEnv('VEO_JAUCIAN_URL', 'https://jaucian.example');
+    vi.stubEnv('VEO_JAUCIAN_SECRET', 'private-test-key');
+    const controller = new AbortController();
+    const fetch = vi.fn((_url: URL, init: RequestInit) => new Promise<Response>((_, reject) => {
+        init.signal!.addEventListener('abort', () => reject(init.signal!.reason), { once: true });
+    }));
+    vi.stubGlobal('fetch', fetch);
+    const pending = jaucianRead(tenant, { resource: 'identity' }, controller.signal);
+    controller.abort();
+    expect(fetch.mock.calls[0][1].signal?.aborted).toBe(true);
+    await expect(pending).rejects.toMatchObject({ status: 503 });
+});
 it('fails closed when a directory source is unavailable', async () => {
     database({ veo_tenants: [{ id: tenant, owner_id: CJ_OWNER_USER_ID, launch_at: '2026-11-05T00:00:00Z' }] }, 'veo_accounts');
     await expect(veoDirectory(tenant)).rejects.toThrow('Workspace directory unavailable');

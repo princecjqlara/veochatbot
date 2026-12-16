@@ -1,7 +1,7 @@
 'use client';
 
 import { useSession } from 'next-auth/react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Plus, Trash2, Edit2, Check, X, Tag as TagIcon, Search } from 'lucide-react';
 import Pagination from '@/components/Pagination';
 import Modal from '@/components/Modal';
@@ -60,11 +60,42 @@ export default function TagsPage() {
         fetchPages();
     }, []);
 
-    useEffect(() => {
-        if (selectedPageId || session?.user?.id) {
-            fetchTags();
+    const fetchTags = useCallback(async (signal?: AbortSignal) => {
+        const requestNumber = ++tagRequest.current;
+        setLoading(true);
+        try {
+            const params = new URLSearchParams({
+                page: page.toString(),
+                pageSize: pageSize.toString(),
+                scope: 'all',
+                kind: tagKind,
+                search: tagSearch,
+                ...(selectedPageId && { pageId: selectedPageId })
+            });
+
+            const res = await fetch(`/api/tags?${params}`, { signal });
+            if (signal?.aborted) return;
+            const data: PaginatedResponse<Tag> & { kind_counts?: Record<string, number> } = await res.json();
+            if (signal?.aborted) return;
+            if (!res.ok) throw new Error('Could not load tags');
+            if (requestNumber !== tagRequest.current) return;
+
+            setTags(data.items || []);
+            setTotal(data.total || 0);
+            setKindCounts(data.kind_counts || {});
+        } catch (error) {
+            if (!signal?.aborted) console.error('Error fetching tags:', error);
+        } finally {
+            if (!signal?.aborted && requestNumber === tagRequest.current) setLoading(false);
         }
-    }, [selectedPageId, page, pageSize, session, tagKind, tagSearch]);
+    }, [selectedPageId, page, pageSize, tagKind, tagSearch]);
+
+    useEffect(() => {
+        if (!(selectedPageId || session?.user?.id)) return;
+        const controller = new AbortController();
+        void fetchTags(controller.signal);
+        return () => controller.abort();
+    }, [fetchTags, selectedPageId, session?.user?.id]);
 
     useEffect(() => {
         if (selectedPageId) {
@@ -85,34 +116,6 @@ export default function TagsPage() {
             }
         } catch (error) {
             console.error('Error fetching pages:', error);
-        }
-    };
-
-    const fetchTags = async () => {
-        const requestNumber = ++tagRequest.current;
-        setLoading(true);
-        try {
-            const params = new URLSearchParams({
-                page: page.toString(),
-                pageSize: pageSize.toString(),
-                scope: 'all',
-                kind: tagKind,
-                search: tagSearch,
-                ...(selectedPageId && { pageId: selectedPageId })
-            });
-
-            const res = await fetch(`/api/tags?${params}`);
-            const data: PaginatedResponse<Tag> & { kind_counts?: Record<string, number> } = await res.json();
-            if (!res.ok) throw new Error('Could not load tags');
-            if (requestNumber !== tagRequest.current) return;
-
-            setTags(data.items || []);
-            setTotal(data.total || 0);
-            setKindCounts(data.kind_counts || {});
-        } catch (error) {
-            console.error('Error fetching tags:', error);
-        } finally {
-            if (requestNumber === tagRequest.current) setLoading(false);
         }
     };
 

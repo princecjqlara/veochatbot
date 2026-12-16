@@ -1,3 +1,4 @@
+import { jaucianConnection } from './jaucian-connection';
 import { getSupabaseAdmin } from './supabase';
 import { CJ_OWNER_USER_ID } from '@/config/veo-owner';
 import { philippineDate, uuid } from './veo-workspace';
@@ -42,13 +43,25 @@ export async function veoDirectory(tenant: string, db = getSupabaseAdmin()) {
     const day = philippineDate(), tomorrow = philippineDate(new Date(Date.now() + 86400000));
     // Bound IN clauses and read all rows rather than accepting PostgREST's
     // default row cap as a complete workforce or page-assignment list.
-    for (let offset = 0; offset < accounts.length; offset += 200) {
-        const ids = accounts.slice(offset, offset + 200).map(a => a.user_id);
+    const filterBatchSize = 90;
+    for (let offset = 0; offset < accounts.length; offset += filterBatchSize) {
+        const ids = accounts.slice(offset, offset + filterBatchSize).map(a => a.user_id);
+        // Limit both filters. A large Page catalog can otherwise exceed the
+        // request URL limit even when the worker batch itself is small.
+        const readGrants = async () => {
+            const rows: any[] = [];
+            for (let i = 0; i < pages.length; i += filterBatchSize) {
+                const pageIds = pages.slice(i, i + filterBatchSize).map(p => p.id);
+                rows.push(...await read(() => db.from('user_pages').select('user_id,page_id')
+                    .in('user_id', ids).in('page_id', pageIds).order('user_id').order('page_id')));
+            }
+            return rows;
+        };
         const batch = await Promise.all([
             read(() => db.from('users').select('id,name,is_active').in('id', ids).order('id')),
             read(() => db.from('veo_worker_mappings').select('user_id,telegram_user_id').in('user_id', ids).order('user_id')),
             read(() => db.from('veo_attendance').select('user_id,work_date,active,updated_at').in('user_id', ids).gte('work_date', day).lte('work_date', tomorrow).order('user_id').order('work_date')),
-            read(() => db.from('user_pages').select('user_id,page_id').in('user_id', ids).in('page_id', pages.map(p => p.id)).order('user_id').order('page_id')),
+            readGrants(),
             read(() => db.from('veo_staff_telegram_groups').select('user_id,telegram_chat_id').in('user_id', ids).order('user_id')),
             read(() => db.from('veo_telegram_memberships').select('user_id,chat_id,telegram_user_id,verified_at').in('user_id', ids).order('user_id').order('chat_id'))
         ]);
@@ -58,10 +71,30 @@ export async function veoDirectory(tenant: string, db = getSupabaseAdmin()) {
     const names = new Map(users.map(u => [u.id, u])), tg = new Map(mappings.map(m => [m.user_id, m.telegram_user_id]));
     const active = accounts.filter(a => names.get(a.user_id)?.is_active);
     const activeIds = new Set(active.map(a => a.user_id));
-    const currentTeams = teams.filter(t => activeIds.has(t.manager_id) || active.some(a => a.parent_id === t.manager_id));
+    const parents = new Map(ancestry.map(a => [a.user_id, a.parent_id]));
+    const managers = new Set(active.map(a => a.parent_id));
+    const currentTeams = teams.filter(t => activeIds.has(t.manager_id) || managers.has(t.manager_id));
+    // Build indexes per request so remapping or revocation takes effect on
+    // the next read. A cycle or disabled ancestor always denies access.
+    const grantsByUser = new Map<string, Set<string>>();
+    for (const grant of grants) {
+        let ids = grantsByUser.get(grant.user_id);
+        if (!ids) grantsByUser.set(grant.user_id, ids = new Set());
+        ids.add(grant.page_id);
+    }
+    const permittedByUser = new Map<string, string[]>();
     function permittedPages(user: string) {
-        let permitted = pages.map(p => p.id);const visited = new Set<string>();
-        while (user) { if (visited.has(user) || !activeIds.has(user)) return [];visited.add(user);permitted = permitted.filter(id => grants.some(g => g.user_id === user && g.page_id === id));user = ancestry.find(a => a.user_id === user)?.parent_id; }
+        const cached = permittedByUser.get(user);
+        if (cached) return cached;
+        let permitted = pages.map(p => p.id);
+        const visited = new Set<string>();
+        for (let id = user; id; id = parents.get(id)) {
+            if (visited.has(id) || !activeIds.has(id)) return [];
+            visited.add(id);
+            const allowed = grantsByUser.get(id);
+            permitted = permitted.filter(page => allowed?.has(page));
+        }
+        permittedByUser.set(user, permitted);
         return permitted;
     }
     const currentLinks = groupLinks.filter(l => currentTeams.some(t => t.id === l.team_id) && catalog.some(g => String(g.chat_id) === String(l.chat_id) && g.active))
@@ -73,11 +106,11 @@ export async function veoDirectory(tenant: string, db = getSupabaseAdmin()) {
     }
     function inBranch(manager: string, leader: string) {
         const visited = new Set<string>();
-        while (manager && !visited.has(manager)) { if (manager === leader) return true; visited.add(manager); manager = ancestry.find(a => a.user_id === manager)?.parent_id; }
+        while (manager && !visited.has(manager)) { if (manager === leader) return true; visited.add(manager); manager = parents.get(manager); }
         return false;
     }
-    function currentGroup(account: any) {
-        const linked = memberGroups(account), team = currentTeams.find(t => t.manager_id === (account.role === 'manager' ? account.user_id : account.parent_id));
+    function currentGroup(account: any, linked: ReturnType<typeof memberGroups>) {
+        const team = currentTeams.find(t => t.manager_id === (account.role === 'manager' ? account.user_id : account.parent_id));
         if (linked.length || team?.telegram_groups_managed) { const primary = groups.find(g => g.user_id === account.user_id)?.telegram_chat_id;return linked.find(g => String(g.chat_id) === String(primary))?.chat_id || linked[0]?.chat_id || null; }
         if (account.role !== 'team_leader') return currentTeams.find(t => t.manager_id === (account.role === 'manager' ? account.user_id : account.parent_id))?.telegram_chat_id || null;
         const chat = groups.find(g => g.user_id === account.user_id)?.telegram_chat_id;
@@ -87,22 +120,25 @@ export async function veoDirectory(tenant: string, db = getSupabaseAdmin()) {
         checked_at: new Date().toISOString(), source: 'VEO database', read_only: true, commission_rule: commissionRule, telegram_workflow_version: 3,
         account_coverage: { enabled_accounts: active.length, disabled_login_accounts: accounts.length - active.length },
         telegram_sync: { configured: sync.length === 1, ...(sync[0] || {}) },
-        accounts: active.map(a => ({ ...a, name: names.get(a.user_id)?.name || 'Unknown name',
-            telegram_user_id: tg.get(a.user_id) || null, telegram_username_verified: false,
-            telegram_chat_id: currentGroup(a),
-            telegram_groups: memberGroups(a), page_ids: permittedPages(a.user_id) })),
-        teams: currentTeams.map(t => ({ ...t, leader_id: active.find(a => a.user_id === t.manager_id)?.role === 'team_leader' ? t.manager_id : ancestry.find(a => a.user_id === t.manager_id)?.parent_id || null, telegram_groups: currentLinks.filter(l => l.team_id === t.id) })), pages,
+        accounts: active.map(a => {
+            const linked = memberGroups(a);
+            return { ...a, name: names.get(a.user_id)?.name || 'Unknown name',
+                telegram_user_id: tg.get(a.user_id) || null, telegram_username_verified: false,
+                telegram_chat_id: currentGroup(a, linked), telegram_groups: linked, page_ids: permittedPages(a.user_id) };
+        }),
+        teams: currentTeams.map(t => ({ ...t, leader_id: active.find(a => a.user_id === t.manager_id)?.role === 'team_leader' ? t.manager_id : parents.get(t.manager_id) || null, telegram_groups: currentLinks.filter(l => l.team_id === t.id) })), pages,
         attendance: attendance.filter(a => activeIds.has(a.user_id)) };
 }
 
-export async function jaucianRead(tenant: string, params: Record<string, string> = {}) {
-    if (!process.env.VEO_JAUCIAN_SECRET || !process.env.VEO_JAUCIAN_URL) throw unavailable('Jaucian connection is not configured');
-    const url = new URL('/api/veo/workspace', process.env.VEO_JAUCIAN_URL);
-    if (url.protocol !== 'https:' || url.username || url.password) throw unavailable('Secure Jaucian URL required');
+export async function jaucianRead(tenant: string, params: Record<string, string> = {}, parent?: AbortSignal) {
+    const bridge = jaucianConnection();
+    if (!bridge) throw unavailable('Jaucian connection is not configured');
+    const url = new URL('/api/veo/workspace', bridge.target);
     url.search = new URLSearchParams({ ...params, tenant_id: tenant }).toString();
     try {
-        const response = await fetch(url, { headers: { Authorization: `Bearer ${process.env.VEO_JAUCIAN_SECRET}`, Accept: 'application/json' },
-            cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(['workforce', 'automatic'].includes(params.resource) ? 60000 : 25000) });
+        const timeout = AbortSignal.timeout(['workforce', 'automatic'].includes(params.resource) ? 60000 : 25000);
+        const response = await fetch(url, { headers: { Authorization: `Bearer ${bridge.secret}`, Accept: 'application/json' },
+            cache: 'no-store', redirect: 'error', signal: parent ? AbortSignal.any([parent, timeout]) : timeout });
         const body = await response.json();
         if (!response.ok || !body.ok || body.tenant_id !== tenant) throw unavailable(response.status === 400 ? 'Telegram identity must be a current human member of the mapped team group' : 'Jaucian connection unavailable', response.status === 400 ? 400 : 503);
         return body;

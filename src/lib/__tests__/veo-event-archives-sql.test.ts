@@ -68,7 +68,10 @@ beforeAll(async()=>{
   .match(/CREATE FUNCTION veo_collection_status\(p_actor uuid\)[\s\S]*?END \$\$;/)![0];
  await db.exec(old);
  await db.exec(fs.readFileSync('supabase/migrations/202611250001_veo_collection_health_read.sql','utf8'));
- await db.exec(fs.readFileSync('supabase/migrations/202612020002_veo_completed_event_archives.sql','utf8'));
+ // Match schemaMigrationPlan's newline normalization. The next migration
+ // compares a multiline function body against an exact SQL literal.
+ await db.exec(fs.readFileSync('supabase/migrations/202612020002_veo_completed_event_archives.sql','utf8').replace(/\r\n?/g,'\n'));
+ await db.exec(fs.readFileSync('supabase/migrations/202612150008_veo_archive_key_index.sql','utf8'));
 },30000);
 afterAll(async()=>{await db?.close();});
 it('installs disabled and preserves every business row until enabled and backed up',async()=>{
@@ -359,4 +362,87 @@ it('keeps SQL rows until the Head returns an authentic device copy and then rest
   }})).archived_rows).toBe(1);
   expect(await readEventArchiveRecord(fixture.adapter,owner,page,'123:messaging:m_YWJj')).toBe(line);
  } finally {if(oldSecret===undefined)delete process.env.NEXTAUTH_SECRET;else process.env.NEXTAUTH_SECRET=oldSecret;}
+}));
+
+it('recovers a missing or damaged primary but refuses two bad copies',async()=>isolated(async()=>{
+ await db.exec("UPDATE app_private.veo_event_archive_control SET enabled=true,backup_verified_at=now(),backup_reference='fixture'");
+ const line=await event(),fixture=storageAdapter();
+ await runEventArchive(fixture.adapter,{enabled:true,manual:true,maxBatches:1});
+ const {archiveSnapshot,verifyArchivePair}=await import('../../../scripts/lib/veo-verified-pair.mjs');
+ const [m]=await archiveSnapshot(db);
+ const report={replacedVersionPairs:0,downloads:0,bytes:0};
+ expect(await verifyArchivePair(fixture.adapter,m,report)).toEqual([line]);
+ expect(report.downloads).toBe(2);
+ const primary=[...fixture.objects.keys()].find(k=>k.startsWith('veo-event-archives/'))!;
+ const fetch=()=>readEventArchiveRecord(fixture.adapter,owner,page,'123:messaging:m_YWJj',{laptopRead:async()=>null});
+ fixture.objects.set(primary,Buffer.from('damaged'));
+ await expect(verifyArchivePair(fixture.adapter,m,report)).rejects.toThrow();
+ expect(await fetch()).toBe(line);
+ fixture.objects.delete(primary);
+ expect(await fetch()).toBe(line);
+ fixture.setCorrupt(true);
+ await expect(fetch()).rejects.toThrow('Verified event archive unavailable');
+}));
+
+it('retains distinct byte keys and rejects duplicate positions, nulls and duplicate keys independently',async()=>isolated(async()=>{
+ const token=await start(),line=await event(),m=await prepared(token,[line]);
+ await commit(token,m,[line]);
+ await db.exec(`INSERT INTO app_private.veo_event_archive_keys
+   SELECT convert_to(n,'UTF8'),archive_number,ord FROM app_private.veo_event_archives
+   CROSS JOIN (VALUES('40704',1),('122335',2)) nums(n,ord)`);
+ for(const [expr,ordinal,code] of [["convert_to('another','UTF8')",1,'23505'],["convert_to('40704','UTF8')",3,'23P01'],['NULL',4,'23502']] as const){
+  await db.exec('SAVEPOINT invalid');
+  await expect(db.exec(`INSERT INTO app_private.veo_event_archive_keys SELECT ${expr},archive_number,${ordinal} FROM app_private.veo_event_archives`)).rejects.toMatchObject({code});
+  await db.exec('ROLLBACK TO invalid');
+ }
+ expect(await read('SELECT * FROM app_private.veo_event_archive_keys')).toHaveLength(3);
+}));
+
+it('uses the fullest Page batch and retains the smaller Page for the next hourly run',async()=>isolated(async()=>{
+ await db.exec("UPDATE app_private.veo_event_archive_control SET enabled=true,backup_verified_at=now(),backup_reference='fixture'");
+ await db.query("INSERT INTO pages VALUES($1,$2,true)",[other,tenant]);
+ await event('one');
+ await event('two');
+ await event('three');
+ await db.query("UPDATE veo_event_inbox SET page_id=$1 WHERE event_key IN ('two','three')",[other]);
+ const {adapter}=storageAdapter();
+ const rpc=adapter.rpc;
+ adapter.rpc=async(name:string,args:unknown)=>{
+  const response=await rpc(name,args);
+  if(name==='veo_event_archive_next'&&response.data?.rows){
+   response.data.rows.sort((a:any,b:any)=>Number(JSON.parse(b.record_text).page_id===page)-Number(JSON.parse(a.record_text).page_id===page));
+  }
+  return response;
+ };
+ expect(await runEventArchive(adapter,{enabled:true,maxBatches:1,gzipLevel:3})).toMatchObject({archived_rows:2,batches:1});
+ expect(await read('SELECT event_key FROM veo_event_inbox')).toEqual([{event_key:'one'}]);
+ expect(await runEventArchive(adapter,{enabled:true,maxBatches:1})).toMatchObject({skipped:'busy_or_not_due'});
+ await db.exec("UPDATE app_private.veo_event_archive_control SET next_run_at=now()-interval '1 second'");
+ expect(await runEventArchive(adapter,{enabled:true,maxBatches:1})).toMatchObject({archived_rows:1,batches:1});
+}));
+
+it('fills one Page using exact UTF-8 line sizes without claiming unfinished work',async()=>isolated(async()=>{
+ await installLosslessRetention();
+ await db.exec(fs.readFileSync('supabase/migrations/202612150015_veo_dense_archive_batches.sql','utf8')
+   .replace(/\r\n?/g,'\n').replace(/^\s*(BEGIN|COMMIT);\s*$/gm,''));
+ const token=await start();
+ await event('blocked','queued');
+ await db.query('INSERT INTO pages VALUES($1,$2,true)',[other,tenant]);
+ await db.query(`INSERT INTO veo_event_inbox(event_key,page_id,occurred_at,received_at,payload,status)
+   VALUES('second-page',$1,now()-interval '9 days',now()-interval '8 days','{}','done')`,[other]);
+ await db.query(`INSERT INTO veo_event_inbox(event_key,page_id,occurred_at,received_at,payload,status,attempts)
+   SELECT 'wide-'||n,$1,now()-interval '9 days',now()-interval '8 days',
+    jsonb_build_object('body',repeat(chr(8364),500+n%100)),'done',0 FROM generate_series(1,300) n`,[page]);
+ const result=(await read('SELECT veo_event_archive_next($1) result',[token]))[0].result;
+ const lines=result.rows.map((r:any)=>r.record_text);
+ const bytes=Buffer.byteLength(lines.join('\n')+'\n');
+ expect(bytes).toBeLessThanOrEqual(262144);
+ expect(bytes).toBeGreaterThan(259000);
+ expect(lines.length).toBeLessThan(250);
+ expect(lines.every((l:string)=>JSON.parse(l).event_key.startsWith('wide-') && JSON.parse(l).page_id===page)).toBe(true);
+ expect(new Set(lines).size).toBe(lines.length);
+ await db.query("INSERT INTO conversation_export_jobs VALUES(gen_random_uuid(),$1,'running')",[other]);
+ await db.query("INSERT INTO conversation_export_jobs VALUES(gen_random_uuid(),$1,'failed')",[page]);
+ expect((await read('SELECT veo_event_archive_next($1) result',[token]))[0].result.kind).not.toBe('rows');
+ expect((await read('SELECT count(*)::int n FROM veo_event_inbox'))[0].n).toBe(302);
 }));

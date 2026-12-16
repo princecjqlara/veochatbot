@@ -663,7 +663,7 @@ export default function AutomationsPage() {
 
                     <div className="border-t-2 border-black p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                         <div className="font-mono text-[11px] text-gray-500">
-                            cron-jobs.org should call the follow-up automation cron every minute.
+                            Use one authenticated follow-up schedule. Configure the scheduler with the server’s CRON_SECRET bearer token.
                         </div>
                         <div className="flex items-center gap-2">
                             {form.id && (
