@@ -7,6 +7,12 @@ import { localBackendFetch } from './lib/local-backend-fetch';
 // Service-role-backed legacy endpoints pass this boundary as well as their own checks.
 export async function middleware(request: NextRequest) {
     const path = request.nextUrl.pathname;
+    // Pre-removal tabs retry every non-2xx response once a minute. Return
+    // their permanent stop signal without reading a packet or opening a session.
+    if (request.method === 'POST' && request.headers.get('x-veo-archive') === '1' &&
+        /^\/api\/workspace\/(browser|calendar)-archive\/?$/.test(path)) {
+        return NextResponse.json({ skipped: 'disabled' }, { headers: { 'Cache-Control': 'no-store' } });
+    }
     // Reject old clients and scheduler retries before any database work.
     if (/^\/api\/(?:facebook\/messages\/send|cron\/campaign-(?:loop|scheduled)|campaigns\/[^/]+\/send|pages\/[^/]+\/contacts\/tracked-bulk-message)\/?$/.test(path)
         || (/^\/api\/campaigns\/?$/.test(path) && !['GET', 'HEAD'].includes(request.method))) {

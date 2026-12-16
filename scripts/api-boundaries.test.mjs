@@ -18,6 +18,21 @@ it('keeps device transfers out of the workspace while retaining server history r
     expect(modules['../src/app/api/workspace/event-archives/route.ts']).toBeTypeOf('function');
 });
 
+it.each(['browser', 'calendar'])('stops old %s archive retries without reading the upload',async kind=>{
+    vi.stubEnv('VEO_WORKSPACE_ENABLED','true');
+    vi.stubEnv('VEO_DATABASE_RECOVERY_MODE','false');
+    const url = 'https://veo.test/api/workspace/'+kind+'-archive';
+    const request = new NextRequest(url,{method:'POST',headers:{'X-Veo-Archive':'1'},body:'unused'});
+    const response = await middleware(request);
+    expect(request.bodyUsed).toBe(false);
+    expect(response.status).toBe(200);
+    expect(response.headers.has('x-middleware-next')).toBe(false);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(await response.json()).toEqual({skipped:'disabled'});
+    expect((await middleware(new NextRequest(url,{method:'POST'}))).status).toBe(401);
+    expect((await middleware(new NextRequest(url,{headers:{'X-Veo-Archive':'1'}}))).status).toBe(401);
+});
+
 it('loads every API module and checks middleware policy for every declared method offline',async()=>{
     const expected=fs.readdirSync('src/app/api',{recursive:true}).map(p=>p.split(path.sep).join('/'))
         .filter(p=>p.endsWith('/route.ts')).map(p=>'../src/app/api/'+p);
