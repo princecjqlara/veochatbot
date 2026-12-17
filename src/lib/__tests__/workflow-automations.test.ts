@@ -514,6 +514,16 @@ describe('workflow automations', () => {
         );
     });
 
+    it('skips recipient lookups for broadcast text without a stop code', async () => {
+        const { supabase, stateUpserts } = createWorkflowSupabaseMock({automations: [automation]});
+        const result = await stopWorkflowAutomationsFromPageMessage({
+            supabase, pageId: 'page_1', contactPsid: 'psid_1', messageText: 'December update'
+        });
+        expect(result).toEqual({checked: 1, stopped: 0, skipped: 1});
+        expect(supabase.from).not.toHaveBeenCalledWith('contacts');
+        expect(stateUpserts).toEqual([]);
+    });
+
     it('stops automation for a contact when a page message exactly matches the stop code', async () => {
         const { supabase, stateUpserts } = createWorkflowSupabaseMock({
             automations: [automation],

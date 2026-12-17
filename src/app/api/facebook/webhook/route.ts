@@ -1712,7 +1712,8 @@ export async function POST(request: NextRequest) {
                                             });
                                         } catch (chatbotError) {
                                             if (!lastOutboundMessageId && !(chatbotError instanceof ChatbotDeliveryStoppedError)) {
-                                                fail('reply_send');
+                                                fail(chatbotError instanceof Error && chatbotError.name === 'OpenRouterPaymentRequired'
+                                                    ? 'reply_credits' : 'reply_send');
                                             }
                                             await finishChatbotReply(supabase, inboundMessageId, {
                                                 status: 'failed',

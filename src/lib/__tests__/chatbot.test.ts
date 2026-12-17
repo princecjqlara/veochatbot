@@ -892,8 +892,9 @@ describe('VeoBot chatbot', () => {
 
     it.each([false, true])('preserves provider credit errors instead of answering with the saved fallback (ok=%s)', async ok => {
         process.env.OPENROUTER_API_KEY = 'test-key';
-        vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok, status: ok ? 200 : 402, json: async () => ({ error: { message: 'Insufficient credits' } }) }));
-        await expect(generateChatbotResponse({ config, pageId: 'page', inboundMessage: 'magkano na nga po' })).rejects.toThrow('Insufficient credits');
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok, status: ok ? 200 : 402, json: async () => ({ error: { code: ok ? 402 : undefined, message: 'Insufficient credits' } }) }));
+        await expect(generateChatbotResponse({ config, pageId: 'page', inboundMessage: 'magkano na nga po' }))
+            .rejects.toMatchObject({ name: 'OpenRouterPaymentRequired', message: 'Insufficient credits' });
     });
 
     it.each(['opt_out', 'refusal'])('accepts a silent %s decision without substituting a fallback', async stopReason => {

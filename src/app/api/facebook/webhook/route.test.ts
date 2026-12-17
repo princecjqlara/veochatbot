@@ -711,7 +711,7 @@ describe('POST /api/facebook/webhook', () => {
         });
         mocks.getConversationForPsid.mockResolvedValue({ messages: { data: [] } });
         mocks.analyzeInboundCustomerImages.mockResolvedValue('A payment receipt showing PHP 150.');
-        mocks.generateChatbotResponse.mockResolvedValue({
+        mocks.generateChatbotResponse.mockReset().mockResolvedValue({
             reply: 'Thanks, I can see the PHP 150 receipt.',
             messages: ['Thanks, I can see the PHP 150 receipt.'],
             knowledge: [],
@@ -1244,6 +1244,15 @@ describe('POST /api/facebook/webhook', () => {
             has_clear_request: hasRequest, collected_details: details,
             ...(stops ? { pause_kind: 'ready_for_team' } : {})
         }), expect.anything());
+    });
+
+    it('keeps a payment failure retryable and reports only the category to the worker', async () => {
+        mocks.getSupabaseAdmin.mockReturnValue(createPhotoChatbotSupabaseMock());
+        mocks.generateChatbotResponse.mockRejectedValueOnce(Object.assign(new Error('private'), {name:'OpenRouterPaymentRequired'}));
+        const result = await replayMessage(Date.now() - 5000);
+        expect(result.status).toBe(500);
+        expect(result.headers.get('x-veo-failure-stage')).toBe('reply_credits');
+        expect(mocks.sendMessage).not.toHaveBeenCalled();
     });
 
     it('saves a partial labelled form and leaves collection active even when AI generation fails', async () => {

@@ -118,7 +118,7 @@ type OpenRouterResponse = {
             reasoning?: string | null;
         };
     }>;
-    error?: { message?: string };
+    error?: { message?: string; code?: number | string };
     model?: string;
     usage?: {
         prompt_tokens?: number;
@@ -306,7 +306,11 @@ async function requestOpenRouterCompletion(input: {
         });
         const body = await response.json().catch(() => ({})) as OpenRouterResponse;
         if (!response.ok || body.error) {
-            throw new Error(body.error?.message || `OpenRouter request failed (${response.status})`);
+            const error = new Error(body.error?.message || `OpenRouter request failed (${response.status})`);
+            if (response.status === 402 || Number(body.error?.code) === 402) {
+                error.name = 'OpenRouterPaymentRequired';
+            }
+            throw error;
         }
         return body;
     } finally {

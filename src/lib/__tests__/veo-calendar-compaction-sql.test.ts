@@ -358,6 +358,60 @@ it('keeps timed client lookup and restricts date lookup to inbound rows',async()
  await expect(db.exec(patch.sql)).rejects.toThrow('Unexpected calendar index definition');
 }));
 
+it('finishes only plain API echoes with a matching calendar row and no other work',async()=>isolated(async()=>{
+ await ready();await cutover();
+ const time=Date.now()-60000,psid='2000000000000001';
+ const fixture=(mid:string)=>({p_fb_page:'111',p_at:new Date(time).toISOString(),p_key:'111:messaging:'+mid,
+  p_payload:{object:'page',entry:[{id:'111',time,messaging:[{sender:{id:'111'},recipient:{id:psid},timestamp:time,
+    message:{mid,text:'News',app_id:123,is_echo:true}}]}]}});
+ const ingest=async(item:ReturnType<typeof fixture>)=>{
+  await db.query('SELECT public.veo_ingest_events($1)',[JSON.stringify([item])]);
+  return (await rows('SELECT status,attempts,payload,conversation_key FROM veo_event_inbox WHERE event_key=$1',[item.p_key]))[0];
+ };
+ const first=fixture('m_YWJj');
+ expect(await ingest(first)).toEqual({status:'done',attempts:0,payload:first.p_payload,conversation_key:null});
+ const retry=fixture('m_YWJj');retry.p_payload.entry[0].messaging[0].message.text='Changed';
+ expect((await ingest(retry)).payload).toEqual(first.p_payload);
+ expect(await rows("SELECT count(*)::int n FROM veo_calendar_messages WHERE message_id='m_YWJj'")).toEqual([{n:1}]);
+ const wake=async()=> (await rows("SELECT veo_claim_background_job('event-drain',$1) acquired",[worker]))[0].acquired;
+ expect(await wake()).toBe(false);
+ for(const change of [
+  {text:'Lead stage set to Qualified'}, {text:'You took over this chat from your AI agent.'},
+  {text:'You requested PHP100'}, {app_id:null}, {app_id:0}, {is_echo:false}, {attachments:[]},
+  {quick_reply:{}}, {referral:{}}, {is_deleted:true}, {reply_to:{}}, {text:null}
+ ]){
+  await db.exec('SAVEPOINT reject');
+  const item=fixture('m_YWJk');
+  Object.assign(item.p_payload.entry[0].messaging[0].message,change);
+  expect((await ingest(item)).status).toBe('queued');
+  expect((await ingest(fixture('m_YWJl'))).status).toBe('queued');
+  await db.exec('ROLLBACK TO reject; RELEASE reject');
+ }
+ for(const setup of [
+  "INSERT INTO workflow_automations(page_id,name,message_text,page_stop_code) VALUES($1,'Flow','Start','News')",
+  "INSERT INTO contact_conversion_cache(page_id,contact_id,first_inquiry_at,source_cutoff_at,source_kind) SELECT $1,id,now(),now(),'live_graph' FROM contacts WHERE page_id=$1",
+  "SELECT app_private.veo_calendar_record($1,'m_YWJk','999',true,now(),false)"
+ ]){
+  await db.exec('SAVEPOINT guard');
+  await db.query(setup,[page]);
+  expect(await ingest(fixture('m_YWJk'))).toMatchObject({status:'queued',conversation_key:page+':'+psid});
+  await db.exec('ROLLBACK TO guard; RELEASE guard');
+ }
+ const customer=fixture('m_YWJm');
+ Object.assign(customer.p_payload.entry[0].messaging[0],{sender:{id:psid},recipient:{id:'111'},message:{mid:'m_YWJm',text:'Help'}});
+ expect((await ingest(customer)).status).toBe('queued');
+ expect((await ingest(fixture('m_YWJn'))).status).toBe('queued');
+ expect(await wake()).toBe(true);
+ expect(await wake()).toBe(false);
+ await db.query("SELECT veo_release_background_job('event-drain',$1)",[worker]);
+ await db.query("UPDATE veo_event_inbox SET next_attempt_at=now()+interval '10 minutes' WHERE event_key=$1",[customer.p_key]);
+ expect(await wake()).toBe(false);
+ await db.query("UPDATE veo_event_inbox SET status='processing',next_attempt_at=now(),lease_until=now()-interval '1 second' WHERE event_key=$1",[customer.p_key]);
+ expect(await wake()).toBe(true);
+ expect(await rows(`SELECT role_name FROM unnest(ARRAY['anon','authenticated','service_role']) role_name
+  WHERE has_function_privilege(role_name,'app_private.veo_echo_needs_no_worker(uuid,text,text,timestamptz,jsonb)','EXECUTE')`)).toEqual([]);
+}));
+
 it('reconciles only exact Page app echoes before the first pending blocker in a conversation',async()=>isolated(async()=>{
  await ready();await cutover();
  const at=Date.now()-10*86400000,psid='2000000000000001';

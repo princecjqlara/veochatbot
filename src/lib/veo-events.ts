@@ -147,15 +147,19 @@ async function drainWorkspaceEvents(handler: (request: NextRequest) => Promise<R
                     continue;
                 }
                 let failure: string | null = null;
+                let retryDelay = Math.min(6 * 3600000, 30000 * 2 ** Math.min(event.attempts, 10));
                 try {
                     const response = await replayPayload(handler,origin,event.payload);
                     if (!response.ok) {
                         const stage = response.headers.get('x-veo-failure-stage') || '';
+                        // Replaying a credit denial repeats the entire contact and AI pipeline.
+                        // Keep the event in order and retain longer exponential delays.
+                        if (stage === 'reply_credits') retryDelay = Math.max(retryDelay, 10 * 60000);
                         failure = `Event processing returned ${response.status}${replayFailureStages.some(value => value === stage) ? ' at ' + stage : ''}`;
                     }
                 } catch { failure = 'Event processing failed; scheduled retry'; }
                 const updated = await db.from('veo_event_inbox').update({ status: failure ? 'queued' : 'done', last_error: failure, lease_until: null,
-                    next_attempt_at: new Date(Date.now() + Math.min(6 * 3600000, 30000 * 2 ** Math.min(event.attempts, 10))).toISOString() }).eq('event_key', event.event_key).eq('attempts', event.attempts);
+                    next_attempt_at: new Date(Date.now() + retryDelay).toISOString() }).eq('event_key', event.event_key).eq('attempts', event.attempts);
                 if (updated.error) throw new Error('Could not save event processing state');
                 processed++;
             }

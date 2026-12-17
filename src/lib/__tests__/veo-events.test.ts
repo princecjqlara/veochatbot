@@ -139,6 +139,22 @@ describe('durable launch-period webhook processing', () => {
         expect(mocks.rpc.mock.calls.some(([name])=>name==='veo_claim_events')).toBe(false);
         expect(mocks.rpc).toHaveBeenCalledWith('veo_release_background_job',{p_job:'event-drain',p_owner:expect.any(String)});
     });
+    it.each([['reply_credits',1,600],['reply_credits',10,21600],['reply_send',1,60]] as const)(
+        'keeps %s queued on attempt %i with a %i second delay', async (stage,attempts,seconds) => {
+            vi.stubEnv('FACEBOOK_APP_SECRET', 'test-secret');
+            const now = Date.now();
+            vi.spyOn(Date, 'now').mockReturnValue(now);
+            mocks.rpc.mockResolvedValueOnce({data:[{event_key:'event',attempts,payload:{}}]}).mockResolvedValue({data:[]});
+            const update = vi.fn().mockReturnThis();
+            mocks.from.mockReturnValue({update,eq:vi.fn().mockReturnThis()});
+            await processWorkspaceEvents(async () => new Response('', {
+                status:500,headers:{'x-veo-failure-stage':stage}
+            }), 'https://veo.test');
+            expect(update).toHaveBeenCalledWith(expect.objectContaining({
+                status:'queued',last_error:'Event processing returned 500 at '+stage,
+                next_attempt_at:new Date(now+seconds*1000).toISOString()
+            }));
+        });
     it('backs off persistent failures and only records known categories', async () => {
         vi.stubEnv('FACEBOOK_APP_SECRET', 'test-secret');
         const now = Date.now();
