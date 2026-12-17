@@ -1,5 +1,50 @@
 # Database storage protection
 
+## Active production schedule from 17 December 2026
+
+Core runs two independent jobs. The existing five-minute job remains responsible
+for upkeep. The new `veo-storage-watch-v1` calls the hosted database-health
+route every minute and requests event archiving when due, at most once per hour.
+This works while the laptop is off. Both routes still require Vercel to be
+available. A paused deployment interrupts these checks. Leave the duplicate
+laptop scheduler disabled. The archive endpoint independently enforces its
+lease, resource checks, storage budget and two-copy verification.
+
+Use the owner dashboard under Collection health for advance warnings. The
+scheduled job records the most recent outcome per route and emits a database
+warning on transitions. No email or Telegram notification is configured.
+Run these commands from the application directory to inspect live status.
+
+```powershell
+$env:NODE_EXTRA_CA_CERTS=(Resolve-Path '.vercel/veo-supabase-public-roots.crt').Path
+node --env-file=.env.local scripts/storage-watch/install.mjs --status
+```
+
+Exit 0 means no alerts. Exit 2 means review capacity or a deferred or overdue
+archive. Exit 1 means a monitor fault, paused schedule, or verification failure.
+Check the HTTP codes and last success times. A successful cron invocation by
+itself does not prove the downstream call succeeded. The owner dashboard and
+the storage monitor cover storage only. Salary and operations upkeep are separate.
+
+For supervised maintenance that requires background jobs to be idle, use
+`--pause` in place of `--status`, wait for any in-flight request and archive
+lease to finish, and check timestamps. Use `--resume` after maintenance and
+check for two fresh runs. Both commands act only on the storage watch. The
+independent five-minute protection job stays active. Use `--rotate` after
+updating the existing scheduler authorization in the hosted and local settings.
+No secret belongs in a command, job definition, or report.
+
+The installer targets the pinned Core project. It uses a private schema and
+the PostgreSQL HTTP extension there. Only the scheduler owner has access among
+the tested app and scheduler roles. The encrypted credential depends on a
+separate Supabase Vault key. The watch calls only the fixed production routes.
+The installer uses `--trial` to rehearse setup inside a rolled-back transaction.
+The trial writes live health measurements through the hosted route and suppresses
+archive calls. Use `--install` only on a new, verified target without the watch.
+These operational objects are separate from application migrations.
+Run `node scripts/storage-watch/rehearse.mjs` against the isolated local pilot
+to exercise the scheduling rules with mock responses.
+
 ## Two live databases
 
 Migration `202612150029` adds growth tracking to Core. Database 2 uses
