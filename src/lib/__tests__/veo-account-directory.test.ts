@@ -16,6 +16,8 @@ it('reads every membership beyond the API row cap while keeping other Pages and 
     const db = database({ veo_accounts: [{ user_id: 'self', tenant_id: 'tenant' }, { user_id: 'worker', tenant_id: 'tenant' }, { user_id: 'other', tenant_id: 'another' }], users: [{ id: 'self', name: 'Self' }, { id: 'worker', name: 'Worker' }], user_pages: [...Array.from({ length: 1201 }, (_, i) => ({ user_id: i === 1200 ? 'worker' : 'self', page_id: 'allowed' })), { user_id: 'worker', page_id: 'forbidden' }] });
     const accounts = await loadVeoAccountDirectory(db, scope);
     expect(accounts).toHaveLength(2);expect(accounts.find(a => a.id === 'worker')?.page_ids).toEqual(['allowed']);
+    expect(accounts.find(a => a.id === 'worker')?.partial_page_access).toBe(true);
+    expect(JSON.stringify(accounts)).not.toContain('forbidden');
     expect(db.reads.some(r => r.table === 'user_pages' && r.from === 1000)).toBe(true);
 });
 it('fails the complete directory when identities or any source are unavailable', async () => {

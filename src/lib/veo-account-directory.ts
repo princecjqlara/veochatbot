@@ -34,7 +34,7 @@ export async function loadVeoAccountDirectory(db: any, scope: WorkspaceScope, pe
             for (let i = 0; i < values.length; i += SUPABASE_IN_FILTER_BATCH_SIZE) rows.push(...await all(read(values.slice(i, i + SUPABASE_IN_FILTER_BATCH_SIZE))));
             return rows;
         }
-        const accounts = await batches(ids, batch => db.from('veo_accounts').select('user_id,role,parent_id,active,telegram_username,telegram_profile_completed_at').eq('tenant_id', scope.tenant_id).in('user_id', batch).order('user_id'));
+        const accounts = await batches(ids, batch => db.from('veo_accounts').select('user_id,role,parent_id,active,departed_at,telegram_username,telegram_profile_completed_at').eq('tenant_id', scope.tenant_id).in('user_id', batch).order('user_id'));
         if (!accounts.length) throw Error('Workspace staff list unavailable');
         const returned = accounts.map(a => a.user_id);
         const [users, pages] = await Promise.all([
@@ -44,9 +44,17 @@ export async function loadVeoAccountDirectory(db: any, scope: WorkspaceScope, pe
         const identities = new Map(users.map(u => [u.id, u]));
         if (accounts.some(a => !identities.has(a.user_id))) throw Error('Workspace staff identities unavailable');
         const grants = new Map<string, string[]>();
+        const partial = new Set<string>();
         const allowed = new Set(scope.page_ids);
-        for (const p of pages) if (allowed.has(p.page_id)) { const list = grants.get(p.user_id) || []; list.push(p.page_id); grants.set(p.user_id, list); }
-        return accounts.map(a => ({ ...a, ...identities.get(a.user_id), id: a.user_id, page_ids: grants.get(a.user_id) || [] })).sort((a, b) => String(a.name).localeCompare(String(b.name)) || a.id.localeCompare(b.id));
+        for (const p of pages) {
+            if (!allowed.has(p.page_id)) { partial.add(p.user_id); continue; }
+            const list = grants.get(p.user_id) || [];
+            list.push(p.page_id);
+            grants.set(p.user_id, list);
+        }
+        return accounts.map(a => ({ ...a, ...identities.get(a.user_id), id: a.user_id, page_ids: grants.get(a.user_id) || [],
+            ...(partial.has(a.user_id) ? { partial_page_access: true } : {}) }))
+            .sort((a, b) => String(a.name).localeCompare(String(b.name)) || a.id.localeCompare(b.id));
     }, 12000).catch(() => { throw Object.assign(Error('Complete account directory is temporarily unavailable'), { status: 503, code: 'DATABASE_UNAVAILABLE' }); }))
         .then(rows => rows.map(row => ({ ...row, page_ids: [...row.page_ids] })));
 }

@@ -18,6 +18,19 @@ it('keeps live permission reads available when a background query opens the ordi
     expect((await access.rpc('veo_access_context',{p_actor:'member'})).data).toMatchObject({role:'member'});
     expect(fetcher).toHaveBeenCalledTimes(2);
 });
+it('keeps sign-in and team writes available after unrelated failures without retrying either write', async () => {
+    const fetcher = vi.fn()
+        .mockResolvedValueOnce(Response.json({code:'57014'}, {status:503}))
+        .mockResolvedValueOnce(Response.json({code:'57014'}, {status:503}))
+        .mockResolvedValueOnce(Response.json({id:'test'}))
+        .mockResolvedValueOnce(Response.json({id:'new'}));
+    vi.stubGlobal('fetch', fetcher);
+    await getSupabaseAdmin().rpc('veo_maintenance');
+    await getSupabaseAdmin(undefined, 'access').rpc('veo_access_context');
+    expect((await getSupabaseAdmin(undefined, 'login').rpc('veo_login_context')).data).toEqual({id:'test'});
+    expect((await getSupabaseAdmin(undefined, 'team').rpc('veo_action')).data).toEqual({id:'new'});
+    expect(fetcher).toHaveBeenCalledTimes(4);
+});
 it('still fails closed when the permission database itself is unavailable',async()=>{
     const fetcher=vi.fn(async()=>Response.json({code:'PGRST002',message:'Database unavailable'},{status:503}));vi.stubGlobal('fetch',fetcher);
     const access=getSupabaseAdmin(undefined,'access');expect((await access.rpc('veo_access_context',{p_actor:'member'})).error).not.toBeNull();

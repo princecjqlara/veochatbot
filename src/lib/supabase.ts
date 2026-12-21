@@ -32,7 +32,7 @@ function getSupabaseServiceKey() {
 type GenericSupabaseClient = SupabaseClient<any, 'public', any>;
 
 let supabaseBrowserClient: GenericSupabaseClient | null = null;
-type Purpose = 'default' | 'access' | 'interactive' | 'ingest' | 'calendar' | 'reports' | 'receipts';
+type Purpose = 'default' | 'access' | 'login' | 'team' | 'interactive' | 'ingest' | 'calendar' | 'reports' | 'receipts';
 const serverClients: Partial<Record<Purpose, GenericSupabaseClient>> = {};
 // A server request makes one attempt. Retrying at every layer multiplies load
 // during an outage; the gate allows one recovery probe after a short cooldown.
@@ -40,6 +40,10 @@ const adminFetch = createSupabaseAvailabilityGate((input, init) => supabaseFetch
 // A failed report or background batch must not open the sign-in/permission
 // circuit. Access still checks the live database and has its own outage gate.
 const accessFetch = createSupabaseAvailabilityGate((input, init) => supabaseFetch(input, init, 1), 4, ['veo_access_context']);
+// Sign-in increments the attempt counter. Keep both writes independent of
+// background cooldowns and concurrent permission reads, with no replay.
+const loginFetch = createSupabaseAvailabilityGate((input, init) => supabaseFetch(input, init, 1), 4);
+const teamFetch = createSupabaseAvailabilityGate((input, init) => supabaseFetch(input, init, 1), 2);
 // Basic directory and contact reads must not inherit a heavy report/cron
 // timeout. This still checks the live database and gates its own real outages.
 const interactiveFetch = createSupabaseAvailabilityGate((input, init) => supabaseFetch(input, init, 1));
@@ -60,7 +64,7 @@ const reportFetch = createSupabaseAvailabilityGate((input, init) => supabaseFetc
 // Writes retain one attempt and never queue or replay automatically.
 const receiptFetch = createSupabaseAvailabilityGate((input, init) => supabaseFetch(input, init, 1), 2,
     ['veo_deal_review_context', 'veo_deal_review_access', 'veo_deal_reviews_page', 'veo_storage_status']);
-const serverFetches = { default: adminFetch, access: accessFetch, interactive: interactiveFetch, ingest: ingestFetch, calendar: calendarFetch, reports: reportFetch, receipts: receiptFetch };
+const serverFetches = { default: adminFetch, access: accessFetch, login: loginFetch, team: teamFetch, interactive: interactiveFetch, ingest: ingestFetch, calendar: calendarFetch, reports: reportFetch, receipts: receiptFetch };
 
 export function getSupabaseClient(): GenericSupabaseClient {
     if (!supabaseBrowserClient) {

@@ -4,14 +4,16 @@ import { getSupabaseAdmin } from '@/lib/supabase';
 import { createWorkspaceAccount, workspaceAction, workspaceScope, uuid, philippineDate, passwordHash } from '@/lib/veo-workspace';
 import { parseMoneyMinor } from '@/lib/contact-profile-evidence';
 import { jaucianRead, verifyWorkerMapping } from '@/lib/veo-jaucian';
-import { readVeoRpc } from '@/lib/veo-report-read';
+import { readVeoReport, readVeoRpc } from '@/lib/veo-report-read';
 import { loadVeoAccountDirectory } from '@/lib/veo-account-directory';
+import { readTeamPages } from '@/lib/veo-team-pages';
 import { isSupabaseUnavailable } from '@/lib/supabase-errors';
 import { customerFinancials } from '@/lib/veo-customer-shards.mjs';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
 const errorResponse = (error: any) => {
+    if (error.code === 'TEAM_SAVE_UNCONFIRMED') return NextResponse.json({ error: error.message }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
     const unavailable = isSupabaseUnavailable(error) || error.status === 503;
     return NextResponse.json({ error: unavailable ? 'Workspace report is temporarily unavailable. Retry shortly.' : error.message || 'Workspace unavailable' },
         { status: unavailable ? 503 : error.status || 400, headers: { 'Cache-Control': 'no-store', ...(unavailable ? { 'Retry-After': '30' } : {}) } });
@@ -70,7 +72,10 @@ export async function GET(request: NextRequest) {
             if (health.error) throw Object.assign(Error('Collection health is temporarily unavailable'), { status: 503 });
             return NextResponse.json({ scope, accounts: [], tomorrow: [], orders: [], salary: [], submissions: [], sync: health.data || [], teams: [], capacity: null }, { headers: { 'Cache-Control': 'no-store' } });
         }
-        if (view === 'accounts') return NextResponse.json({ scope, accounts: await loadVeoAccountDirectory(db, scope), tomorrow: [], orders: [], salary: [], submissions: [], sync: [], teams: [], capacity: null }, { headers: { 'Cache-Control': 'no-store' } });
+        if (view === 'accounts') {
+            const [accounts, teamPages] = await Promise.all([loadVeoAccountDirectory(db, scope), readTeamPages(db, scope)]);
+            return NextResponse.json({ scope, accounts, teamPages, tomorrow: [], orders: [], salary: [], submissions: [], sync: [], teams: [], capacity: null }, { headers: { 'Cache-Control': 'no-store' } });
+        }
         const includeCapacity = view === 'capacity' || view === 'dashboard';
         // Both reports refresh shared planning rows and perform substantial
         // aggregation. Running them together competes for the same database
@@ -87,9 +92,34 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
     try {
         if (request.headers.get('origin') !== request.nextUrl.origin) throw Object.assign(new Error('Same-origin request required'), { status: 403 });
-        const scope = await actor(request), db = getSupabaseAdmin();
+        const scope = await actor(request);
         if (request.headers.get('content-type')?.includes('multipart/form-data')) throw new Error('Submit through Receipts after checking the Facebook requirements');
         const body = await request.json(), action = body.action;
+        const db = ['member_supervisor', 'recover_account_login', 'password'].includes(action)
+            ? getSupabaseAdmin(undefined, 'team') : getSupabaseAdmin();
+        if (action === 'assign_pages') {
+            if (!uuid(body.user_id) || !Array.isArray(body.page_ids) || !body.page_ids.every(uuid)) {
+                throw new Error('Choose a member and review the Page list before saving.');
+            }
+            if (scope.role === 'member' || body.user_id === scope.user_id || !scope.worker_ids?.includes(body.user_id)) {
+                return NextResponse.json({ error: 'Choose someone on your team.' }, { status: 403 });
+            }
+            // A replacement can revoke descendant access. Check for stale or
+            // incomplete forms first. The RPC still enforces the hierarchy.
+            const expected = body.expected_page_ids;
+            const conflict = () => NextResponse.json({ error: 'Page access changed or is incomplete. Refresh Accounts & Teams before saving.' }, { status: 409 });
+            if (!Array.isArray(expected) || !expected.every(uuid)) return conflict();
+            const current = await readVeoReport(signal => getSupabaseAdmin(signal, 'interactive')
+                .from('user_pages').select('page_id', {count:'exact'}).eq('user_id', body.user_id), 12000);
+            if (current.error || !Array.isArray(current.data)) throw Object.assign(Error('Page list unavailable'), { status: 503 });
+            const visible = new Set(scope.page_ids);
+            const expectedIds = new Set(expected);
+            if (expectedIds.size !== expected.length || current.count !== current.data.length || current.data.length !== expectedIds.size ||
+                current.data.some((p: {page_id:string}) => !visible.has(p.page_id) || !expectedIds.has(p.page_id))) return conflict();
+            return NextResponse.json({ saved: await workspaceAction(scope.user_id, action, {
+                user_id: body.user_id, page_ids: [...new Set(body.page_ids)], request_id: body.request_id
+            }) });
+        }
         if (action === 'member_supervisor') {
             if (!['owner', 'team_leader'].includes(scope.role)) return NextResponse.json({ error: 'Owner or Team Leader access required' }, { status: 403 });
             if (![body.user_id, body.parent_id, body.expected_parent_id].every(uuid)) throw new Error('Choose the member and current and new supervisors');
@@ -133,7 +163,7 @@ export async function POST(request: NextRequest) {
         if (action === 'order') throw new Error('Create the order in Facebook Business Suite, then use Fetch Facebook orders in Receipts.');
         if (action === 'import_business_order' && (!uuid(body.business_order_id) || !uuid(body.seller_id) || !['new', 'existing'].includes(body.deal_mode) || body.deal_mode === 'existing' && !uuid(body.closed_deal_id) || body.deal_mode === 'new' && body.closed_deal_id)) throw new Error('Choose a Facebook order, seller and New deal or existing Closed Deal');
         if (action === 'payment') body.amount_minor = body.settle_done === true && /^0(?:\.0{1,2})?$/.test(String(body.amount).trim()) ? 0 : parseMoneyMinor(body.amount);
-        if (!['assign_pages', 'import_business_order', 'payment', 'attribution', 'attendance', 'contact', 'mapping', 'staff_delete', 'claim_client', 'fulfillment', 'client_assignment', 'attendance_today'].includes(action)) throw new Error('Unknown action');
+        if (!['import_business_order', 'payment', 'attribution', 'attendance', 'contact', 'mapping', 'staff_delete', 'claim_client', 'fulfillment', 'client_assignment', 'attendance_today'].includes(action)) throw new Error('Unknown action');
         const saved = await workspaceAction(scope.user_id, action, body);
         return NextResponse.json({ saved });
     } catch (error) {

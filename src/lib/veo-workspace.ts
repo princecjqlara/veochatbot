@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { hash, compare } from 'bcryptjs';
 import { getSupabaseAdmin } from './supabase';
 import { readVeoRpc } from './veo-report-read';
+import { isSupabaseUnavailable } from './supabase-errors';
 
 export const workspaceEnabled = () => process.env.VEO_WORKSPACE_ENABLED === 'true';
 export const roles = ['member', 'manager', 'team_leader', 'owner'] as const;
@@ -44,14 +45,19 @@ export function workspaceScope(userId: string, request?: object): Promise<Worksp
     return scope;
 }
 export async function workspaceAction(actor: string, action: string, payload: Record<string, unknown>) {
-    const { data, error } = await getSupabaseAdmin().rpc('veo_action', { p_actor: actor, p_action: action, p_data: payload });
+    const team = action === 'create_account' || action === 'assign_pages';
+    const db = team ? getSupabaseAdmin(undefined, 'team') : getSupabaseAdmin();
+    const { data, error } = await db.rpc('veo_action', { p_actor: actor, p_action: action, p_data: payload });
+    if (team && error && isSupabaseUnavailable(error)) {
+        throw Object.assign(new Error('Refresh Accounts & Teams to check whether the change was saved before retrying.'), { status: 503, code: 'TEAM_SAVE_UNCONFIRMED' });
+    }
     if (error) throw Object.assign(new Error(error.code === '57014' ? 'The save timed out. Recheck the saved record before trying again.' : error.message), { status: error.code === '42501' ? 403 : error.code === '23505' ? 409 : error.code === '57014' ? 503 : 400 });
     return data;
 }
 export async function createWorkspaceAccount(actor: string, body: any) {
-    if (!roles.includes(body.role) || typeof body.email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email) ||
+    if (!roles.includes(body.role) || typeof body.email !== 'string' || body.email.trim().length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email.trim()) ||
         !uuid(body.parent_id) || !Array.isArray(body.page_ids) || (!body.page_ids.length && body.role !== 'member') || !body.page_ids.every(uuid) ||
         typeof body.name !== 'string' || !body.name.trim()) throw new Error('Name, email, role, supervisor and pages are required');
-    return workspaceAction(actor, 'create_account', { ...body, user_id: randomUUID(), email: body.email.trim().toLowerCase(), password_hash: await passwordHash(body.password), password: undefined });
+    return workspaceAction(actor, 'create_account', { ...body, name: body.name.trim(), user_id: randomUUID(), email: body.email.trim().toLowerCase(), password_hash: await passwordHash(body.password), password: undefined });
 }
 export const philippineDate = (date = new Date()) => new Date(date.getTime() + 8 * 3600000).toISOString().slice(0, 10);

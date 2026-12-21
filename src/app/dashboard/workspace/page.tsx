@@ -1,4 +1,5 @@
 'use client';
+import { supervisorPages, type TeamPage } from '@/lib/veo-team-pages';
 import { invalidateRequests } from '@/lib/request-gate';
 import { Suspense, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -42,6 +43,7 @@ export default function WorkspacePage() {
 function Workspace() {
     const params = useSearchParams(), router = useRouter(), requestedView = params.get('view') || 'dashboard';
     const view = ['closed', 'done'].includes(requestedView) ? 'deals' : requestedView;
+    const editingAccounts = view === 'accounts';
     const dealStatus = requestedView === 'done' || params.get('status') === 'done' ? 'done' : 'closed';
     const [data, setData] = useState<any>(null), [pages, setPages] = useState<any[]>([]), [page, setPage] = useState(params.get('page_id') || '');
     const [loadedArea, setLoadedArea] = useState('');
@@ -78,13 +80,14 @@ function Workspace() {
         setLoadedArea(view);
     }
     useEffect(() => {
+        if (editingAccounts) return;
         const controller = new AbortController();
         fetch('/api/pages', { signal: controller.signal }).then(async r => {
             const body = await r.json(); if (!r.ok) throw new Error(body.error);
             if (!controller.signal.aborted) setPages(body.pages || []);
         }).catch(e => { if (e.name !== 'AbortError') setMessage(e.message); });
         return () => controller.abort();
-    }, []);
+    }, [editingAccounts]);
     useEffect(() => {
         const controller = new AbortController();
         setLoadError('');
@@ -136,13 +139,20 @@ function Workspace() {
     }, [view, day]); // eslint-disable-line react-hooks/exhaustive-deps
     async function submit(body: any) {
         setBusy(true); setMessage('');
-        const key = body instanceof FormData ? null : JSON.stringify(body);
+        const key = body instanceof FormData || body.password !== undefined ? null : JSON.stringify(body);
         if (key && !pendingRequests.current.has(key)) pendingRequests.current.set(key, crypto.randomUUID());
         try {
             const r = await fetch('/api/workspace', body instanceof FormData ? { method: 'POST', body } : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ request_id: pendingRequests.current.get(key!), ...body }) });
             const b = await r.json(); if (!r.ok) throw new Error(b.error);
             if (key) pendingRequests.current.delete(key);
-            setMessage('Saved.'); await refresh(); return b.saved;
+            setMessage('Saved.');
+            try { await refresh(); }
+            catch (error: any) {
+                if (view !== 'accounts') throw error;
+                setMessage('Saved. Refresh Accounts & Teams to see the change before editing again.');
+                setLoadedArea(''); setLoadError('Saved. Refresh the team list before editing again.');
+            }
+            return b.saved;
         } catch (e: any) { setMessage(e.message); return null; } finally { setBusy(false); }
     }
     if (!data || loadedArea !== view) return <VeoPageState title="VEO workspace" error={loadError} onRetry={() => setRetry(value => value + 1)} />;
@@ -153,6 +163,7 @@ function Workspace() {
     const chosenContact = availableContacts.find(c => c.id === contact);
     const tomorrowTotal = data.tomorrow.filter((w: any) => w.active === true).reduce((n: number, w: any) => n + w.target, 0);
     const supervisor = data.scope.role !== 'member';
+    const teamPages: TeamPage[] = data.teamPages || [];
     const navViews = executive ? ['dashboard', 'new_clients', 'telegram', 'performance', 'rankings', 'salary', 'receipts', 'warnings', 'capacity', 'calendar', 'budget', 'accounts', 'sync', 'profile'] : ['dashboard', 'new_clients', 'telegram', 'clients', 'deals', 'salary', 'receipts', 'warnings', 'capacity', ...(supervisor ? ['performance', 'rankings', 'accounts'] : []), 'sync', 'profile'];
     const viewGroups = [
         { name: 'Work', views: navViews.filter(v => ['dashboard', 'new_clients', 'clients'].includes(v)) },
@@ -190,8 +201,14 @@ function Workspace() {
             <section className="rounded border bg-white p-5 space-y-3"><h2 id="create-order" className="font-bold text-xl">{data.scope.reviewed_deals_enabled ? 'Close Deal & Done Deal submissions' : 'Facebook Business Suite orders'}</h2>{data.scope.reviewed_deals_enabled ? <><p className="text-sm">Select the client in Receipts and upload three photos. Close Deal requires Qualified stage, payment receipt and order created. Done Deal requires Converted stage, payment receipt and order marked paid. {data.scope.supervisor_submissions_enabled?'Staff submissions need supervisor approval. A Manager, Team Leader or Owner can switch auto-approval on to submit and send directly, or off for separate review.':'A different authorized supervisor approves the photos before recording and Telegram delivery.'}</p><div className="flex flex-wrap gap-4"><Link className="underline" href={`/dashboard/workspace?view=receipts&receipt_kind=closed${contact ? '&contact_id=' + contact : ''}`}>Submit Close Deal evidence</Link><Link className="underline" href={`/dashboard/workspace?view=receipts&receipt_kind=done${contact ? '&contact_id=' + contact : ''}`}>Complete an existing deal</Link></div></> : <><p className="text-sm">Create the client order in Facebook Business Suite. Open Receipts to fetch the invoice and total price, choose New deal or complete an earlier Closed Deal, and enter the balance paid.</p><Link className="underline" href={`/dashboard/workspace?view=receipts&receipt_kind=done${contact ? '&contact_id=' + contact : ''}`}>Fetch order and record balance paid</Link></>}</section>
             <section className="rounded border bg-white p-5"><h2 className="font-bold">Photo delivery</h2>{data.submissions.map((s: any) => <p className="text-sm border-t py-2" key={s.id}>{data.orders.find((o: any) => o.id === s.order_id)?.description || s.order_id} · {label(s.status)} · attempts {s.attempt_count}{s.last_error && ` · ${s.last_error}`}{s.deleted_at && ' · temporary photo deleted'}</p>)}</section>
         </>}
-        {activeView === 'accounts' && supervisor && <section className="space-y-5"><form className="rounded border bg-white p-5 space-y-3" onSubmit={async e => { const f = formData(e); await submit({ ...f, action: 'create_account', role, parent_id: parent, page_ids: assigned }); }}><h2 className="font-bold text-xl">Create account</h2><p className="text-sm text-slate-600">A team only needs a team leader. To add members without a manager, choose the team leader as their supervisor below.</p><div className="grid md:grid-cols-2 gap-3"><label>Name<input name="name" required className={field} /></label><label>Email<input name="email" required type="email" className={field} /></label><label>Password<input name="password" required type="password" autoComplete="new-password" className={field} /></label><label>Role<select className={field} value={role} onChange={e => { setRole(e.target.value); setParent(''); setAssigned([]); }}>{['member', ...(['owner', 'team_leader'].includes(data.scope.role) ? ['manager'] : []), ...(data.scope.role === 'owner' ? ['team_leader'] : [])].map(r => <option key={r} value={r}>{label(r)}</option>)}</select></label><label>Supervisor<select required className={field} value={parent} onChange={e => { setParent(e.target.value); setAssigned([]); }}><option value="">Select supervisor</option>{data.accounts.filter((a: any) => a.active !== false && (role === 'member' ? ['manager', 'team_leader'].includes(a.role) : role === 'manager' ? ['owner', 'team_leader'].includes(a.role) : a.role === 'owner')).map((a: any) => <option key={a.id} value={a.id}>{a.name} ({label(a.role)})</option>)}</select></label></div><fieldset><legend className="font-semibold">{role === 'member' ? 'Initial Pages (optional; verified Telegram membership adds team Pages automatically)' : 'Assigned Pages (required)'}</legend>{pages.filter(p => data.accounts.find((a: any) => a.id === parent)?.page_ids?.includes(p.id)).map(p => <label key={p.id} className="flex gap-2 py-1"><input type="checkbox" checked={assigned.includes(p.id)} onChange={e => setAssigned(old => e.target.checked ? [...old, p.id] : old.filter(id => id !== p.id))} />{p.name}</label>)}</fieldset><button className={button} disabled={busy || (!assigned.length && role !== 'member')}>Create account</button></form>
-        {data.accounts.filter((a: any) => a.active !== false && a.id !== data.scope.user_id).map((a: any) => <form key={a.id} className="border rounded bg-white p-5" onSubmit={async e => { e.preventDefault(); const f = new FormData(e.currentTarget); await submit({ action: 'assign_pages', user_id: a.id, page_ids: f.getAll('page_ids') }); }}><h3 className="font-bold">{a.name} · {label(a.role)}</h3>{['manager', 'member'].includes(a.role) && <Link className="inline-block text-sm underline my-2" href={"/dashboard/workspace?view=performance&worker_id=" + encodeURIComponent(a.id)}>View staff performance, earnings and graphs</Link>}<p className="text-sm text-slate-500">{a.email}</p><p className="text-sm text-slate-500">Telegram: {a.telegram_username ? '@' + a.telegram_username : a.telegram_profile_completed_at ? 'No username declared' : 'Not provided yet'}</p><div className="flex flex-wrap gap-4 my-3">{pages.map(p => <label key={p.id} className="flex gap-2"><input name="page_ids" value={p.id} type="checkbox" defaultChecked={a.page_ids?.includes(p.id)} />{p.name}</label>)}</div><button className={button} disabled={busy}>Update page assignments</button><p className="text-xs text-slate-500 mt-2">Removing a supervisor’s page also revokes it from their descendants and blocks queued sends.</p></form>)}
+        {activeView === 'accounts' && supervisor && <section className="space-y-5"><form className="rounded border bg-white p-5 space-y-3" onSubmit={async e => { const form = e.currentTarget; const f = formData(e); if (await submit({ ...f, action: 'create_account', role, parent_id: parent, page_ids: assigned })) { form.reset(); setAssigned([]); setParent(''); } }}><h2 className="font-bold text-xl">Create account</h2><p className="text-sm text-slate-600">A team only needs a team leader. To add members without a manager, choose the team leader as their supervisor below.</p><div className="grid md:grid-cols-2 gap-3"><label>Name<input name="name" required className={field} /></label><label>Email<input name="email" required type="email" className={field} /></label><label>Password<input name="password" required type="password" autoComplete="new-password" className={field} /></label><label>Role<select className={field} value={role} onChange={e => { setRole(e.target.value); setParent(''); setAssigned([]); }}>{['member', ...(['owner', 'team_leader'].includes(data.scope.role) ? ['manager'] : []), ...(data.scope.role === 'owner' ? ['team_leader'] : [])].map(r => <option key={r} value={r}>{label(r)}</option>)}</select></label><label>Supervisor<select required className={field} value={parent} onChange={e => { setParent(e.target.value); setAssigned([]); }}><option value="">Select supervisor</option>{data.accounts.filter((a: any) => a.active !== false && (role === 'member' ? ['manager', 'team_leader'].includes(a.role) : role === 'manager' ? ['owner', 'team_leader'].includes(a.role) : a.role === 'owner')).map((a: any) => <option key={a.id} value={a.id}>{a.name} ({label(a.role)})</option>)}</select></label></div><fieldset><legend className="font-semibold">{role === 'member' ? 'Initial Pages (optional; verified Telegram membership adds team Pages automatically)' : 'Assigned Pages (required)'}</legend>{supervisorPages(teamPages, data.accounts, parent).map(p => <label key={p.id} className="flex gap-2 py-1"><input type="checkbox" checked={assigned.includes(p.id)} onChange={e => setAssigned(old => e.target.checked ? [...old, p.id] : old.filter(id => id !== p.id))} />{p.name}</label>)}</fieldset><button className={button} disabled={busy || (!assigned.length && role !== 'member')}>Create account</button></form>
+        {data.accounts.filter((a: any) => a.active !== false && a.id !== data.scope.user_id).map((a: any) => {
+            const choices = supervisorPages(teamPages, data.accounts, a.parent_id);
+            const incomplete = a.partial_page_access === true || !choices.length || a.page_ids.some((id: string) => !choices.some(p => p.id === id));
+            return <form key={a.id + ':' + a.page_ids.slice().sort().join(',')} className="border rounded bg-white p-5" onSubmit={async e => { e.preventDefault(); if (busy || incomplete) return;
+                const ids = new FormData(e.currentTarget).getAll('page_ids');
+                if (!ids.length && a.page_ids.length && !window.confirm('Remove all Page access for this account and its team?')) return;
+                await submit({ action: 'assign_pages', user_id: a.id, page_ids: ids, expected_page_ids: a.page_ids }); }}><h3 className="font-bold">{a.name} · {label(a.role)}</h3>{['manager', 'member'].includes(a.role) && <Link className="inline-block text-sm underline my-2" href={"/dashboard/workspace?view=performance&worker_id=" + encodeURIComponent(a.id)}>View staff performance, earnings and graphs</Link>}<p className="text-sm text-slate-500">{a.email}</p><p className="text-sm text-slate-500">Telegram: {a.telegram_username ? '@' + a.telegram_username : a.telegram_profile_completed_at ? 'No username declared' : 'Not provided yet'}</p><div className="flex flex-wrap gap-4 my-3">{choices.map(p => <label key={p.id} className="flex gap-2"><input disabled={busy || incomplete} name="page_ids" value={p.id} type="checkbox" defaultChecked={a.page_ids?.includes(p.id)} />{p.name}</label>)}</div>{incomplete && <p role="alert">Check the supervisor and their Page access before editing.</p>}<button className={button} disabled={busy || incomplete}>Update page assignments</button><p className="text-xs text-slate-500 mt-2">Removing a supervisor’s page also revokes it from their descendants and blocks queued sends.</p></form>;})}
         <VeoStaffOffboarding accounts={data.accounts} scope={data.scope} busy={busy} submit={submit} />
         {data.scope.role === 'owner' && <><Link className="underline" href="/dashboard/workspace?view=telegram">Open Telegram groups, Pages and people</Link><VeoJaucianIntegration submit={submit} busy={busy} editable={false} /></>}
         </section>}

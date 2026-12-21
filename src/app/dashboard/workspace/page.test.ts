@@ -32,6 +32,12 @@ async function render(role = 'member', params = 'view=dashboard') {
             const items = !search || 'searchable client'.includes(search.toLowerCase()) ? [{ id: 'client', page_id: 'page-2', page_name: 'VEO Two', name: 'Searchable Client', psid: '123', pipeline_stage: 'new' }] : [];
             return new Response(JSON.stringify({ items, total: items.length }));
         }
+        if (query.pathname === '/api/workspace' && query.searchParams.get('view') === 'accounts') {
+            return Response.json({ ...dashboard(role), teamPages: [{id:'page-1',name:'Authorized Page'}], accounts:[
+                {id:'worker', role:'manager', name:'Supervisor', page_ids:['page-1']},
+                {id:'member', role:'member', name:'Member', parent_id:'worker', page_ids:['page-1']}
+            ] });
+        }
         return new Response(JSON.stringify(dashboard(role)));
     });
     await act(async () => { view = create(createElement(Page)); });
@@ -39,6 +45,13 @@ async function render(role = 'member', params = 'view=dashboard') {
     await act(async () => { await vi.advanceTimersByTimeAsync(300); });
 }
 describe('workspace contacts, unified deals and Owner separation', () => {
+    it('shows existing grants without waiting for a Facebook connection check', async () => {
+        await render('manager','view=accounts');
+        expect(m.fetch.mock.calls.some(([url]) => url === '/api/pages')).toBe(false);
+        const grants = view.root.findAllByProps({ name: 'page_ids' });
+        expect(grants).toHaveLength(1);
+        expect(grants[0].props).toMatchObject({ value:'page-1',defaultChecked:true,disabled:false });
+    });
     it.each(['member','manager','team_leader','owner'])('offers %s sync only for their currently assigned Pages',async role=>{
         await render(role,'view=sync');
         const control=view.root.findAllByType('section').find(s=>s.findAllByType('h2').some(h=>h.children.includes('Sync contacts')))!;

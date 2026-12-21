@@ -86,6 +86,34 @@ describe('workspace work-date boundaries', () => {
         expect(m.rpc.mock.calls.some(([name])=>name==='veo_action')).toBe(false);
         m.rpc.mockImplementation(async name=>name==='veo_access_context'?{data:{user_id:'owner',role:'owner',launch_at:'launched'}}:{error:{code:'42501',message:'Forbidden'}});expect((await POST(request())).status).toBe(403);
     });
+    it('checks the manager branch and rejects stale or truncated grants before replacing Pages', async () => {
+        const scope = { user_id:'manager', role:'manager', launch_at:'launched', worker_ids:[clientId], page_ids:[pageId] };
+        m.rpc.mockImplementation(async name => name === 'veo_access_context' ? {data:scope} : {data:[]});
+        const eq = vi.fn().mockResolvedValue({data:[{page_id:pageId}], count:1});
+        m.from.mockReturnValue({select:()=>({eq})});
+        const save = (expected?: string[], id = clientId) => POST(new NextRequest('https://veo.test/api/workspace',{
+            method:'POST', headers:{Origin:'https://veo.test','Content-Type':'application/json'},
+            body:JSON.stringify({action:'assign_pages',user_id:id,page_ids:[],expected_page_ids:expected})
+        }));
+        expect((await save([pageId],pageId)).status).toBe(403);
+        expect((await save()).status).toBe(409);
+        expect(eq).not.toHaveBeenCalled();
+        expect((await save([])).status).toBe(409);
+        eq.mockResolvedValueOnce({data:[{page_id:pageId}],count:2});
+        expect((await save([pageId])).status).toBe(409);
+        expect(m.rpc.mock.calls.some(([name]) => name === 'veo_action')).toBe(false);
+        expect((await save([pageId])).status).toBe(200);
+        expect(eq).toHaveBeenCalledWith('user_id',clientId);
+        expect(m.rpc).toHaveBeenCalledWith('veo_action', {p_actor:'manager',p_action:'assign_pages',p_data:{user_id:clientId,page_ids:[]}});
+    });
+    it('rejects a missing Page selection before a replacement can revoke existing grants', async () => {
+        m.rpc.mockResolvedValue({data:{user_id:'manager',role:'manager',launch_at:'launched'}});
+        const response = await POST(new NextRequest('https://veo.test/api/workspace',{method:'POST',
+            headers:{Origin:'https://veo.test','Content-Type':'application/json'},
+            body:JSON.stringify({action:'assign_pages',user_id:clientId})}));
+        expect(response.status).toBe(400);
+        expect(m.rpc.mock.calls.some(([name]) => name === 'veo_action')).toBe(false);
+    });
     it('returns the complete directory without calculating finances, orders or capacity for Accounts', async () => {
         m.rpc.mockResolvedValue({ data: { user_id: 'owner', role: 'owner', launch_at: new Date(Date.now() - 86400000).toISOString() } });
         m.directory.mockResolvedValue(Array.from({ length: 601 }, (_, i) => ({ id: String(i) })));
