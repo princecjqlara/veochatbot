@@ -61,7 +61,7 @@ function partitionSql(retain) {
 WITH band AS MATERIALIZED (
  SELECT i AS original, i.ctid AS pos, (i.ctid::text::point)[0]::int/64 AS win,
     (i.status='done' AND i.last_error IS NULL AND i.lease_until IS NULL
-     AND i.received_at<now()-interval '7 days' AND p.veo_tenant_id IS NOT NULL
+     AND app_private.veo_archive_age_ok(i) AND p.veo_tenant_id IS NOT NULL
      AND octet_length(i.event_key) BETWEEN 1 AND 1800 AND octet_length(row_to_json(i)::text)<8192
      AND NOT EXISTS(SELECT FROM public.conversation_export_jobs j WHERE j.page_id=i.page_id AND j.status<>'completed')
     ) IS TRUE AS eligible

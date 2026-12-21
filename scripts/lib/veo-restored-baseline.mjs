@@ -39,7 +39,10 @@ export function migrationInventory(plan, records, project, evidence = {}) {
     const hasDense = dense && records.some(r => r.filename === dense.name && migrationFingerprintMatches(r,dense,project));
     const calendar = plan.find(m => m.name === '202612150027_veo_calendar_history.sql');
     const linked = calendar && records.some(r => r.filename === calendar.name && migrationFingerprintMatches(r,calendar,project));
-    const functionSet = linked && hasDense ? '5470ba39c51f22071ac854b69d792a8154afb9dbe71d6a2b4fd979323d31b214'
+    const earlierEchoes = plan.find(m => m.name === '202612190001_veo_archive_completed_echoes.sql');
+    const hasEchoes = earlierEchoes && records.some(r => r.filename === earlierEchoes.name && migrationFingerprintMatches(r,earlierEchoes,project));
+    const functionSet = linked && hasDense && hasEchoes ? '46a89e3e10c3eed1dfe64a5d84df3ab47c56e02e25e005caaaf6722fc728fc7d'
+        : linked && hasDense ? '5470ba39c51f22071ac854b69d792a8154afb9dbe71d6a2b4fd979323d31b214'
         : hasDense ? denseFunctionHash : hasReporting ? reportingFunctionHash : functionHash;
     const observed = restored && (!hasDense || hasReporting) && evidence.functions === functionSet &&
         ['archive_triggers','archive_policies','archive_tables','salary_seed','calendar_keys','workspace_domain']

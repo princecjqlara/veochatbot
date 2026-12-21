@@ -145,13 +145,13 @@ try {
         const blocks = Number((await db.query(`SELECT ceil(pg_relation_size('public.veo_event_inbox')::numeric /
             current_setting('block_size')::int) AS n`)).rows[0].n);
         const totals = new Map();
-        const step = 4096;
+        const step = 512;
         for (let begin = 0; begin < blocks; begin += step) {
             const batch = await db.query(`WITH measured AS MATERIALIZED (
                 SELECT CASE
                   WHEN i.status IS DISTINCT FROM 'done' THEN 'unfinished'
                   WHEN i.last_error IS NOT NULL OR i.lease_until IS NOT NULL THEN 'error_or_lease'
-                  WHEN i.received_at IS NULL OR i.received_at>=now()-interval '7 days' THEN 'recent'
+                  WHEN NOT app_private.veo_archive_age_ok(i) THEN 'recent'
                   WHEN p.veo_tenant_id IS NULL THEN 'unscoped'
                   WHEN EXISTS(SELECT 1 FROM public.conversation_export_jobs j WHERE j.page_id=i.page_id AND j.status<>'completed') THEN 'export'
                   WHEN octet_length(i.event_key)>1800 THEN 'oversize'

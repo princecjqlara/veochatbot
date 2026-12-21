@@ -59,8 +59,13 @@ try{
           const lines=await saveRecovery(m,bytes);
           assert(lines.every(line=>{
               const r=JSON.parse(line);
-              return r.status==='done'&&r.last_error===null&&r.lease_until===null&&Date.parse(r.received_at)<Date.now()-7*86400000;
+              return r.status==='done'&&r.last_error===null&&r.lease_until===null;
           }));
+          // Check the verified records against the same age and calendar
+          // rules that the database will recheck under lock at commit.
+          const check=await db.query(`SELECT count(*)::int AS eligible FROM unnest($1::jsonb[]) AS x(item)
+             WHERE app_private.veo_archive_age_ok(jsonb_populate_record(NULL::public.veo_event_inbox,x.item))`,[lines]);
+          assert.equal(check.rows[0].eligible,lines.length);
           verified.add(m.id);
           stage='archive';
           return true;

@@ -1,5 +1,52 @@
 # Database storage protection
 
+## Archive recovery from 21 December 2026
+
+Migration `202612210001` handles a worker that staged a manifest but did
+not finish uploading either private file. At the next successful lease,
+the database marks the stage aborted only if it is more than two hours old,
+there is no storage object in either bucket, and there are no recorded object
+versions, commit time, reporting projection or replay keys. The inbox rows
+remain available to the normal selector. An HTTP download error alone cannot
+authorize this operation. If one copy survives, the regular two-copy worker
+retains responsibility for recovery. The rollback script for the migration
+is in `../../.report-work/usage-1221/rollback-archive-recovery.sql`.
+
+The normal scheduler and API still pause optional work at 400 MB. An
+explicitly supervised PostgreSQL owner session can archive completed events
+out of Core up to 440 MB using the application name `veo_supervised_recovery`
+and the session setting `veo.archive_recovery=on`. Keep both settings confined
+to that connection. The guard also requires a current worker lease, fresh
+healthy maintenance and resource readings, no resource pressure and more
+than 850 MB of available disk. Regular tenant, export, verification and
+storage budgets continue to apply. Use the existing worker and make a
+protected local recovery copy before each commit. Never change a lease
+or force a retry while the previous one is active.
+
+The rolling budget counts both compressed copies and reserves room for
+one maximum-size pair before each new batch. A `daily_limit` deferral can
+therefore occur below 6 MB. Leave the scheduler running and check for
+new committed batches after the prior transfers age out. Check the archive
+result separately from the health check. A successful health check does
+not confirm an archive commit.
+
+Run `scripts/sql/test-archive-recovery.sql` as the maintenance owner to
+check the installed trigger body on temporary fixtures in a rolled-back
+transaction. The test does not start workers or read customer messages.
+
+## Completed broadcast copies from 19 December 2026
+
+Migration `202612190001` lets the existing worker archive a narrow class of
+outgoing Facebook notifications six hours after both receipt and occurrence.
+They must be completed plain API text echoes with no processing attempts,
+no pending conversation key, no error or lease, the correct Page and a matching
+outgoing calendar record. Customer messages retain the seven-day minimum.
+The worker checks eligibility during selection, staging and locked commit.
+The existing private copies, exact replay keys, export guard, reporting
+projection and daily object budget are unchanged. An interrupted transfer
+can leave a staged pair for the next normal run. Keep the original rows
+until the worker verifies both files and commits.
+
 ## Active production schedule from 17 December 2026
 
 Core runs two independent jobs. The existing five-minute job remains responsible
@@ -223,7 +270,7 @@ versions at the end. A restored bucket can have new version identifiers. The
 report counts these pairs separately and preserves historical receipts.
 
 Keep large backfills off while capacity is constrained. The current worker selects
-completed events over seven days old, with or without payloads, subject to
+completed events after seven days or eligible broadcast copies after six hours, subject to
 Page ownership, serialized size, lease, error and export checks. It also checks
 for unfinished exports. Moving these rows preserves the replay index and can
 increase allocated database bytes initially. Check actual post-run measurements
@@ -263,7 +310,7 @@ on the device. The server still verifies both event copies before committing.
 Keep a single scheduler. The normal Windows runner must be active and online.
 A paused deployment or disabled scheduler has no automatic transfers.
 
-Only completed events received more than seven days ago with known tenancy,
+Only completed events meeting the age rule above with known tenancy,
 no lease and no error are eligible. The worker requires fresh database and
 resource readings, optional work allowed and a database under 400 MB.
 Migration 202612150010 checks the reporting hook, coverage for every committed
@@ -287,3 +334,19 @@ New workspace exports use the live inbox and verified reporting history.
 Already cleared text cannot be recovered. Raw owner archive reads stay
 owner-scoped. Removing the browser feature leaves old device files and existing
 database records untouched.
+
+## Knowledge search on Core
+
+On 21 December 2026 Core had 504 embeddings on one Page. PostgreSQL chose
+exact cosine search for each result limit from 1 through 10. Migration
+`202612210002` removed only the unused HNSW index on this measured database.
+The installer skips removal on other databases unless the maintenance
+transaction explicitly sets `veo.measured_knowledge_plan` to `exact`.
+The embeddings, document indexes and search RPC stay unchanged.
+
+Recheck the plan and search latency as the knowledge collection grows,
+especially before a bulk document import. To rebuild the original index,
+run [the online rebuild](../scripts/sql/restore-knowledge-vector-index.sql)
+in autocommit mode. Confirm both validity flags and the cosine operator
+class in the final query. A cancelled concurrent build may leave an invalid
+index. Inspect its definition and validity before retrying.

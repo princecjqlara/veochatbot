@@ -80,16 +80,26 @@ try {
     // Use the batch index. Sorting by keyed lookup and excluding all other
     // batches would force random reads across the entire archive.
     for(const batch of new Set(source.map(r=>r.batch))){
-        const result=await owner.query(`SELECT encode(lookup,'hex') id,encode(sealed,'hex') ciphertext,batch
+        // Bound each network response while retaining the same read-only snapshot.
+        await owner.query(`DECLARE checkrows NO SCROLL CURSOR FOR
+            SELECT encode(lookup,'hex') id,encode(sealed,'hex') ciphertext,batch
             FROM ${layout.records} WHERE batch=$1`,[batch]);
-        assert(result.rows.length>0 && result.rows.length<=10000);
-        for(const r of result.rows){
-            const row=expected.get(r.id);
-            assert(row && row.batch===r.batch);
-            codec.open(row,row.key,r.ciphertext);
-            expected.delete(r.id);
-            verified++;
+        let batchRows=0;
+        for(;;){
+            const result=await owner.query('FETCH 250 FROM checkrows');
+            if(!result.rows.length)break;
+            batchRows+=result.rows.length;
+            assert(batchRows<=10000);
+            for(const r of result.rows){
+                const row=expected.get(r.id);
+                assert(row && row.batch===r.batch);
+                codec.open(row,row.key,r.ciphertext);
+                expected.delete(r.id);
+                verified++;
+            }
         }
+        await owner.query('CLOSE checkrows');
+        assert(batchRows>0);
     }
     assert.equal(expected.size,0);
     await owner.query('ROLLBACK');
