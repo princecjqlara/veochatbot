@@ -9,7 +9,7 @@ import VeoDealEvidenceInbox from './VeoDealEvidenceInbox';
 const today = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
 const field = 'block w-full rounded border border-slate-300 bg-white p-2 text-sm';
 const money = (v: number | null, c: string | null) => v == null || !c ? 'Unverified' : new Intl.NumberFormat('en-PH', { style: 'currency', currency: c }).format(v / 100);
-type ReceiptProps = { scope: any; accounts: any[]; compact?: boolean; initialContactId?: string; initialKind?: 'closed' | 'done' };
+type ReceiptProps = { scope: any; accounts: any[]; compact?: boolean; initialService?: boolean; initialContactId?: string; initialKind?: 'closed' | 'done' };
 export default function VeoReceiptInbox(props: ReceiptProps) {
     return props.scope.reviewed_deals_enabled ? <VeoDealEvidenceInbox {...props}/> : <LegacyVeoReceiptInbox {...props}/>;
 }

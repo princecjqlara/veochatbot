@@ -6,6 +6,7 @@ import { dealChecked, dealEvidenceBucket, dealReviewScope, dealSubmission } from
 import { queueReviewedDelivery } from '@/lib/veo-reviewed-delivery';
 import { queueReceiptDeletions } from '@/lib/veo-receipt-deletion';
 import { parseMoneyMinor } from '@/lib/money-minor';
+import { serviceRequest } from '@/lib/veo-service-orders';
 import { isSupabaseUnavailable } from '@/lib/supabase-errors';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 90;
@@ -35,6 +36,11 @@ export async function POST(request: NextRequest) {
     try {
         if (request.headers.get('origin') !== request.nextUrl.origin) return reply({ error: 'Same-origin request required' }, 403);
         const scope = await dealReviewScope(request), body = await request.json(), db = getSupabaseAdmin(undefined, 'receipts');
+        if (body.action === 'service_order') {
+            const data = serviceRequest(body, uuid);
+            const order = dealChecked(await db.rpc('veo_issue_service_order', { p_actor: scope.user_id, p_data: data }));
+            return reply({ order }, 201);
+        }
         if (body.action === 'auto_approval') {
             if (!['manager', 'team_leader'].includes(scope.role)) return reply({ error: 'Manager or Team Leader access required' }, 403);
             if (typeof body.enabled !== 'boolean') throw Error('Choose an auto-approval setting');

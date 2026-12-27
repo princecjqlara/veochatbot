@@ -10,6 +10,20 @@ const request=(body:any)=>new NextRequest('https://veo.test/api/workspace/deal-r
 const submission=()=>({action:'submit',request_id:id(1),contact_id:id(2),seller_id:id(3),receipt_kind:'closed',photo_ids:[id(4),id(5),id(6)],total_price:'1000',closed_amount:'300',currency:'PHP',occurred_at:'2026-11-12T00:00:00+08:00'});
 beforeEach(()=>{m.scope.mockResolvedValue({user_id:id(3),role:'manager',launch_at:'2026-11-09'});});
 afterEach(()=>{vi.resetAllMocks();});
+const serviceOrder={action:'service_order',request_id:id(1),contact_id:id(2),seller_id:id(3),service_name:'Editing',
+ starts_on:'2028-01-31',rate:'1,000.50',months:'3',billing:'monthly',currency:'php'};
+it('saves an unpaid service without accepting browser totals, proof or payment flags',async()=>{
+ m.rpc.mockResolvedValue({data:{id:id(7)}});
+ const response=await POST(request({...serviceOrder,confirmed:true,total_minor:1,amount_minor:9,paid:true}));
+ expect(response.status).toBe(201);
+ expect(m.rpc).toHaveBeenCalledWith('veo_issue_service_order',{p_actor:id(3),p_data:{request_id:id(1),contact_id:id(2),seller_id:id(3),
+  service_name:'Editing',billing:'monthly',unit_minor:100050,currency:'PHP',starts_on:'2028-01-31',months:3}});
+ expect(m.queue).not.toHaveBeenCalled();
+});
+it.each([{months:'0'},{months:1.5},{months:121},{rate:0},{rate:'123.123'},{starts_on:'2026-02-29'},{billing:'other'},
+ {currency:'?'},{service_name:' '},{billing:'term',rate:'10000000000',months:2}])('refuses invalid service terms %j',async invalid=>{
+ expect((await POST(request({...serviceOrder,...invalid}))).status).toBe(400);expect(m.rpc).not.toHaveBeenCalled();
+});
 it('saves a manager receipt without an invoice reference and immediately queues its authorized result',async()=>{
  const review={id:id(7),status:'approved',approval_mode:'supervisor_submission',delivery_submission:id(8)};m.rpc.mockResolvedValue({data:review});m.queue.mockResolvedValue({state:'queued'});
  const response=await POST(request(submission()));expect(response.status).toBe(202);expect(await response.json()).toEqual({review,delivery_dispatch:{state:'queued'}});

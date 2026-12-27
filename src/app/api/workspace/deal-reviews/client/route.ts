@@ -35,8 +35,12 @@ export async function GET(request: NextRequest) {
         ]);
         const client = checked(contact), sellerOrders = checked(orders) || [], deals = checked(closedDeals) || [];
         if (!client) return reply({ error: 'This client is no longer available. Select the client again.' }, 404);
-        const payments = sellerOrders.length ? checked(await db.from('veo_payments').select('id,order_id,kind,amount_minor,reference,occurred_at').in('order_id', sellerOrders.map((order: any) => order.id)).order('occurred_at')) : [];
-        return reply({ contact: client, orders: sellerOrders, closed_deals: deals, payments: payments || [] });
+        const ids = sellerOrders.map((order: any) => order.id);
+        const [payments, terms] = ids.length ? (await Promise.all([
+            db.from('veo_payments').select('id,order_id,kind,amount_minor,reference,occurred_at').in('order_id', ids).order('occurred_at'),
+            db.from('veo_service_terms').select('order_id,root_id,billing,service_name,starts_on,months,unit_minor,period_no').in('order_id', ids)
+        ])).map(checked) : [[], []];
+        return reply({ contact: client, orders: sellerOrders, closed_deals: deals, payments: payments || [], service_terms: terms || [] });
     } catch (error: any) {
         const status = error.status || 503;
         return reply({ error: status === 503 ? 'Client orders are temporarily unavailable. Your client details have not been removed. Please retry.' : error.message || 'Client unavailable.' }, status);

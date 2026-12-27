@@ -2,6 +2,16 @@
 
 VEO collects Facebook Page inquiries, tracks sales and verified payments, and helps staff follow up with individual customers.
 
+## Service orders and subscriptions
+
+Open Receipts and choose **New service / subscription**. Select the client and seller, describe the service, then enter the price and start date. **Service first** creates an unpaid order. It creates no receipt, payment or commission. As with other orders, creating one can stop automated sales follow-ups for the client.
+
+For a subscription enter a monthly rate and a duration of 1 to 120 months. **Bill each month** creates the first invoice only. Reopen the same client and seller in New service / subscription to create the next month when needed. Each billing date follows the original start day, capped at the end of shorter months. **Bill entire term** creates one order for the monthly rate multiplied by the duration. Neither option charges a card or automatically renews.
+
+Choose **Down payment** or **Full payment** to open receipt entry after saving the order. If a payment arrives later, use **Record a payment** and link the existing order. The existing photo requirements and approval rules still apply. Use Done Deal for the remaining balance after an approved deposit. Check the linked order before retrying a failed receipt.
+
+The database migration is `202612270001_veo_service_orders.sql`. Verify it with `node --env-file=.env.local scripts/install-service-orders.mjs verify` using the trusted CA bundle. The migration adds a service-only order function and a terms table. It leaves earlier orders untouched.
+
 For the isolated Windows PostgreSQL/PostgREST pilot, see [Local laptop pilot](docs/local-laptop-pilot.md). It uses separate local services and does not switch the production backend.
 
 For keeping the same Vercel address while moving the backend onto a laptop, see [Laptop production preparation](docs/laptop-production.md). The protected gateway, routing package and local scheduler are prepared separately from the sample pilot; migration is still gated by the readiness report.

@@ -5,6 +5,35 @@ import Inbox from './VeoDealEvidenceInbox';
 let view:ReactTestRenderer;
 const text=(v:any):string=>typeof v==='string'?v:(v?.children||[]).map(text).join('');
 afterEach(async()=>{if(view)await act(async()=>view.unmount());vi.useRealTimers();vi.unstubAllGlobals();});
+it.each(['later','closed','done'])('opens a subscription with payment choice %s and keeps the saved order linked',async intent=>{
+ const order={id:'invoice',contact_id:'client',seller_id:'worker',description:'Editing',currency:'PHP',total_minor:150000};
+ const posts:any[]=[];
+ vi.stubGlobal('fetch',vi.fn(async(url:string,options?:any)=>{
+  if(options?.method==='POST'){posts.push(JSON.parse(options.body));return Response.json({order});}
+  return Response.json(url.includes('/client?')?{contact:{id:'client',name:'Customer'},orders:posts.length?[order]:[],closed_deals:[],
+   service_terms:posts.length?[{order_id:order.id,root_id:order.id,service_name:'Editing',billing:'monthly',months:3,unit_minor:150000,starts_on:'2028-01-31',period_no:1}]:[]}:{items:[],total:0});
+ }));
+ await act(async()=>{view=create(createElement(Inbox,{scope:{user_id:'worker',role:'member'},accounts:[{id:'worker',role:'member'}],initialContactId:'client',initialService:true}));});
+ const label=(s:string)=>view.root.findAllByType('label').find(l=>text(l).startsWith(s))!;
+ const button=(s:string)=>view.root.findAllByType('button').find(b=>text(b).startsWith(s))!;
+ const change=async(s:string,value:string,el:'input'|'select'='input')=>act(async()=>label(s).findByType(el).props.onChange({target:{value}}));
+ await change('Payment plan',intent,'select');await change('Billing','monthly','select');await change('Service description','Editing');
+ await change('Service start','2028-01-31');await change('Monthly rate','1500');
+ expect(text(view.toJSON())).toContain('through 2028-04-29');expect(text(view.toJSON())).toContain('4,500.00');
+ expect(view.root.findAllByProps({type:'file'})).toHaveLength(0);
+ await act(async()=>button('Save ').props.onClick());
+ expect(posts).toHaveLength(1);expect(posts[0]).toMatchObject({action:'service_order',service_name:'Editing',rate:'1500'});
+ if(intent==='later'){
+  expect(text(view.toJSON())).toContain('No payment has been recorded');expect(view.root.findAllByProps({type:'file'})).toHaveLength(0);
+  await act(async()=>button('Record a payment').props.onClick());
+ }
+ expect(label('Link this client').findByType('select').props.value).toBe('invoice');
+ expect(label('Milestone').findByType('select').props.value).toBe(intent==='done'?'done':'closed');
+ expect(view.root.findAllByProps({type:'file'})).toHaveLength(3);
+ if(intent==='done')expect(label('Done Deal amount').findByType('input').props.value).toBe('1500.00');
+ await act(async()=>button('New service').props.onClick());
+ expect(text(view.toJSON())).toContain('Create month 2 order · 2028-02-29');
+});
 it('saves a team-wide policy independently of the per-submission switch',async()=>{
  const fetcher=vi.fn(async(url:string,options?:any)=>new Response(JSON.stringify(options?.method==='POST'?{enabled:true,pending:{approved:0}}:url.includes('auto_approval=1')?{enabled:false}:{items:[],total:0})));
  vi.stubGlobal('fetch',fetcher);await act(async()=>{view=create(createElement(Inbox,{scope:{user_id:'manager',role:'manager',supervisor_submissions_enabled:true},accounts:[]}));});

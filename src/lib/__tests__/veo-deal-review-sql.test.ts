@@ -35,6 +35,45 @@ async function evidence(kind='closed',extra:any={},actor=member){
 }
 const submit=(e:any)=>rpc('veo_submit_deal_review',[member,JSON.stringify(e.data),e.photos]);
 const approve=(r:any,actor=owner)=>rpc('veo_review_deal',[actor,r.id,'approve',true,true,true,'Checked all evidence']);
+const service=(values:any={},actor=member)=>rpc('veo_issue_service_order',[actor,JSON.stringify({
+ request_id:id(seq++),contact_id:client,seller_id:member,service_name:'Editing',unit_minor:100000,
+ starts_on:'2028-01-31',months:3,billing:'monthly',currency:'PHP',...values
+})]);
+it('issues service first with no payment, stage change or commission milestone, then verifies a deposit and settlement once',async()=>{
+ const before=(await db.query('SELECT pipeline_stage FROM contacts WHERE id=$1',[client])).rows;
+ const request_id=id(seq++),o=await service({request_id,billing:'once',months:1});
+ expect((await service({request_id,billing:'once',months:1})).id).toBe(o.id);
+ await expect(service({request_id,billing:'once',months:1,unit_minor:60000})).rejects.toThrow('already used');
+ expect((await db.query('SELECT pipeline_stage FROM contacts WHERE id=$1',[client])).rows).toEqual(before);
+ expect((await db.query('SELECT paid_minor,closed_at,done_at FROM veo_order_facts')).rows).toEqual([{paid_minor:0,closed_at:null,done_at:null}]);
+ expect((await db.query('SELECT * FROM veo_closed_deals')).rows).toHaveLength(0);
+ expect((await db.query('SELECT * FROM veo_payments')).rows).toHaveLength(0);
+ await approve(await submit(await evidence('closed',{order_id:o.id})));
+ await approve(await submit(await evidence('done',{order_id:o.id})));
+ expect((await db.query('SELECT paid_minor FROM veo_order_facts WHERE done_at IS NOT NULL')).rows).toEqual([{paid_minor:100000}]);
+});
+it('issues only requested months, keeps the original date anchor and prevents duplicate or skipped invoices',async()=>{
+ const o=await service(),root_id=o.id;
+ expect(o.description).toContain('Month 1/3');
+ await expect(service({root_id,period_no:3})).rejects.toThrow('next month');
+ const next=await service({root_id,period_no:2,unit_minor:99});
+ expect(next.description).toContain('2028-02-29');expect(next.total_minor).toBe(100000);
+ await expect(service({root_id,period_no:2})).rejects.toThrow('already billed');
+ expect((await service({root_id,period_no:3})).description).toContain('2028-03-31');
+ await expect(service({root_id,period_no:4})).rejects.toThrow('next month');
+ await expect(service({root_id,period_no:2,contact_id:clientB})).rejects.toThrow('subscription');
+ expect((await db.query('SELECT * FROM veo_orders')).rows).toHaveLength(3);
+});
+it('supports verified full term payment and rejects invalid and unauthorized requests',async()=>{
+ await expect(service({months:0})).rejects.toThrow('duration');
+ await expect(service({billing:'term',unit_minor:1000000000000})).rejects.toThrow('limit');
+ await expect(service({},other)).rejects.toThrow();
+ const o=await service({billing:'term'});
+ expect(o.total_minor).toBe(300000);
+ await approve(await submit(await evidence('done',{order_id:o.id,total_price_minor:300000,received_now_minor:300000})));
+ expect((await db.query('SELECT kind,amount_minor FROM veo_payments')).rows).toEqual([{kind:'full',amount_minor:300000}]);
+ expect((await db.query<any>("SELECT has_function_privilege('authenticated','veo_issue_service_order(uuid,jsonb)','EXECUTE') allowed")).rows[0].allowed).toBe(false);
+});
 const discipline=(actor:string,action:string,data:any)=>rpc('veo_discipline_action',[actor,action,JSON.stringify(data)]);
 const resourceSample=(extra:any={})=>({available:true,disk_size_bytes:2000000000,disk_available_bytes:1500000000,resource_metrics_available:true,memory_total_bytes:400000000,memory_available_bytes:150000000,swap_total_bytes:1000000000,swap_free_bytes:800000000,cpu_count:2,load_5m:0.5,load_1m:0.5,resource_sample_epoch:Date.now()/1000,...extra});
 const settingsDay=async(offset=0)=>(await db.query<any>('SELECT (veo_today()+$1::integer)::text d',[offset])).rows[0].d;

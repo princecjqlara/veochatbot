@@ -25,6 +25,7 @@ it('loads receipt inputs without legacy finances, demographic details or other s
 it('reads payments only for the current seller orders',async()=>{
  m.orders=[{id:'order',seller_id:seller}];expect((await read()).status).toBe(200);
  expect(m.filters).toContainEqual(['veo_payments','order_id',['order']]);
+ expect(m.filters).toContainEqual(['veo_service_terms','order_id',['order']]);
 });
 it.each(['contacts','veo_order_facts','veo_closed_deals','veo_payments'])('keeps %s failures retryable instead of assuming no orders',async table=>{
  m.orders=[{id:'order'}];m.failure=table;const r=await read();expect(r.status).toBe(503);expect(r.headers.get('Retry-After')).toBe('5');
