@@ -1,5 +1,58 @@
 # Database storage protection
 
+## Verified history transfers from 27 December 2026
+
+The 400 MB optional work pause also stops the hourly object archive. It does
+not stop live Facebook events. A separate [Windows task](../scripts/install-live-offload.ps1)
+checks Core every ten minutes while the operator is signed in, online and
+the machine is awake. Keep the general laptop cron disabled. The database
+monitor and hourly object archive have their own schedules.
+
+The [transfer worker](../scripts/offload-live-history.mjs) starts at 330 MB,
+or at 300 MB when the seven-day projection is at risk. It checks current
+maintenance, memory, load, pressure, disk, exports, leases, both destinations
+and the existing event age and identity rules. It moves up to four groups
+of 1,500 events per run. Interrupted batches may be larger. Database 2
+serves encrypted history to existing readers. Database 3 retains an
+independent encrypted recovery copy of new transfers. Leave its production
+read switch off. Neither destination receives the live customer master,
+financial ledger or unfinished queue. Calendar links and replay keys grow
+on Core and previously allocated space can be reused. This is finite capacity.
+
+Use PowerShell in the application directory on the recovery machine.
+
+```powershell
+Get-ScheduledTaskInfo -TaskName 'VEO-Verified-History-Offload'
+Get-Content -LiteralPath (Join-Path $env:LOCALAPPDATA 'VEO-Recovery/live-offload.log') -Tail 10
+$env:NODE_EXTRA_CA_CERTS=(Resolve-Path '.vercel/veo-supabase-public-roots.crt').Path
+node --env-file=.env.local --env-file=.env.shard03.local scripts/verify-live-offload.mjs
+node --env-file=.env.local --env-file=.env.shard03.local scripts/veo-shard-capacity.mjs --include-standby
+```
+
+Run verification between transfers. The first check compares new batch
+counts on all three databases, reopens every new local backup and samples
+authorized history reads per Page. The second measures the broader Core
+and History inventory and capacity. A successful task exit can include a
+resource pause or no eligible records. Check the last committed count.
+
+Disable the dedicated task to suspend transfers and let the active batch
+finish. Keep the encrypted local recovery directory, its Windows account,
+both separate keys and online-pending.json. On interruption the worker
+reopens those exact batches, verifies already committed remote data and
+rechecks every original record. If those records changed, stop and
+reconcile the affected batches. Do not discard the journal, remove
+unmatched ciphertext, replay messages or reset leases. The third copy
+uses the same batch and event key with THIRD_HISTORY_OWNER and its own
+historyCodec. Recover the original pointer from the local backup before
+attempting restoration. A deployment that only reads Database 2 cannot
+fail over to Database 3 automatically.
+
+Physical reclamation is supervised only. The [inbox tool](../scripts/reclaim-offloaded-inbox.mjs)
+previews allocated and live space by default. Its --apply mode requires a
+small idle inbox and compares ordered row digests and all index definitions
+inside a time-limited transaction. It can briefly block reads and writes.
+Never add this rewrite to the recurring task.
+
 ## Archive recovery from 21 December 2026
 
 Migration `202612210001` handles a worker that staged a manifest but did

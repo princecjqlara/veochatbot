@@ -16,7 +16,7 @@ beforeAll(async()=>{
         CREATE TABLE conversation_export_jobs(page_id int,status text);
         CREATE TABLE veo_event_inbox(event_key text PRIMARY KEY,page_id int,occurred_at timestamptz DEFAULT now(),
             received_at timestamptz DEFAULT now()-interval '8 days',next_attempt_at timestamptz DEFAULT now(),
-            conversation_key text DEFAULT 'a',payload jsonb DEFAULT '{}',status text DEFAULT 'done',last_error text,lease_until timestamptz);
+            conversation_key text DEFAULT 'a',payload jsonb DEFAULT '{}',status text DEFAULT 'done',last_error text,lease_until timestamptz,attempts int DEFAULT 1);
         CREATE TABLE app_private.veo_event_archive_keys(event_key bytea NOT NULL,archive_number int,ordinal smallint,
             PRIMARY KEY(archive_number,ordinal),EXCLUDE USING hash(event_key WITH =));
         CREATE TABLE app_private.veo_history_reports(archive_number int PRIMARY KEY,senders int[],events jsonb,report_hash bytea);
@@ -34,6 +34,7 @@ beforeAll(async()=>{
         INSERT INTO veo_event_inbox(event_key,page_id,payload) SELECT 'item'||g,1,jsonb_build_object('f',repeat('z',2000))
             FROM generate_series(1,600) g;`);
     await db.exec(read('202612020002_veo_completed_event_archives').match(/CREATE FUNCTION app_private\.veo_archive_key\(p_key text\)[\s\S]*?END \$\$;/)[0]);
+    await db.exec(read('202612190001_veo_archive_completed_echoes').match(/CREATE FUNCTION app_private\.veo_archive_age_ok[\s\S]*?END \$\$;/)[0]);
     await db.exec(read('202612150005_veo_history_reporting').match(/CREATE FUNCTION app_private\.veo_sender_hint[\s\S]*?(?=-- Run only)/)[0]);
 },30000);
 afterAll(async()=>{await db?.close();});
@@ -108,8 +109,11 @@ it('models only eligible rows, preserves pending data, and leaves no persistent 
 it('retains the exact cutoff, blocks out-of-order work and splits small rows at 250',async()=>{
     await db.exec('BEGIN');
     try {
+        // The age rule uses the statement clock, which advances during this transaction.
+        expect((await one(`SELECT app_private.veo_archive_age_ok(jsonb_populate_record(NULL::veo_event_inbox,
+            jsonb_build_object('received_at',statement_timestamp()-interval '7 days'))) ok`)).ok).toBe(false);
         await db.exec(`INSERT INTO veo_event_inbox(event_key,page_id,status,received_at)
-            VALUES('boundary',1,'done',now()-interval '7 days'),('first',1,'processing',now()-interval '12 days');
+            VALUES('boundary',1,'done',now()-interval '7 days'+interval '1 minute'),('first',1,'processing',now()-interval '12 days');
             INSERT INTO veo_event_inbox(event_key,page_id) SELECT 'short'||g,1 FROM generate_series(1,600) g`);
         for(const sql of makeShadows)await db.exec(sql);
         const band=await one(partitionBand,['(0,0)','(4096,0)',50]);

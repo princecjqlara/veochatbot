@@ -71,7 +71,8 @@ it('separates current usage from stress estimates and excludes standby capacity'
     await act(async()=>{view=create(createElement(Health,{compact:true}));});
     const text=JSON.stringify(view.toJSON());
     for (const label of ['Storage within limits','Busy-day forecast','336.8 MB','237.7 MB','11.5 MB','Excluded from active capacity',
-        '28.7 MB','2.5 MB','-50.1 MB','Historical imports are paused']) expect(text).toContain(label);
+        '28.7 MB','2.5 MB','-50.1 MB','Historical imports are paused','Database 3 · Recovery',
+        'Contact directory','Incoming messages still need space on Core']) expect(text).toContain(label);
     expect(text).not.toContain('Database needs attention');
 });
 it('never presents a stale history estimate as current when a separate live reading succeeds',async()=>{

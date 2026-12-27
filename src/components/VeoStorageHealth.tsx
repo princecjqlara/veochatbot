@@ -56,23 +56,26 @@ export default function VeoStorageHealth({ compact = false }: { compact?: boolea
                 <div className="rounded-lg border border-slate-200 bg-white p-3">
                     <p className="font-medium">{growth ? 'Core · Database 1' : 'Database'}</p>
                     <p className="text-lg font-semibold tabular-nums">{mb(data.database_bytes)}</p>
+                    {growth && <p className="text-xs text-slate-600">Contact directory, active messages and sales</p>}
                     {data.metrics_fresh && <p className="text-xs text-slate-600">{mb(data.disk_available_bytes)} free on disk</p>}
                 </div>
                 {growth && <>
                     <div className="rounded-lg border border-slate-200 bg-white p-3">
                         <p className="font-medium">Database 2 · History</p>
                         <p className="text-lg font-semibold tabular-nums">{mb(history?.database_bytes)}</p>
+                        <p className="text-xs text-slate-600">Completed message history for reports</p>
                         {history && <p className="text-xs text-slate-600">{mb(history.disk_available_bytes)} free on disk</p>}
                     </div>
                     <div className="rounded-lg border border-slate-200 bg-white p-3">
-                        <p className="font-medium">Database 3 · Standby</p>
+                        <p className="font-medium">Database 3 · Recovery</p>
+                        <p className="text-xs text-slate-600">Encrypted backups of new history transfers</p>
                         {standby && <p className="text-lg font-semibold tabular-nums">{mb(standby.database_bytes)}</p>}
                         <p className="text-xs text-slate-600">{standby ? 'Excluded from active capacity.' : 'Monitored separately. No live reading here.'}</p>
                     </div>
                 </>}
             </div>
             {data.checked_at && <p className="text-xs text-slate-600">Storage report from {checkedAt(data.checked_at)}</p>}
-            {growth ? <p>Each database has a {mb(data.database_budget_bytes)} app budget. Historical imports pause at 350 MB or earlier to reserve space. The optional work threshold is 400 MB.</p>
+            {growth ? <p>Each database has a {mb(data.database_budget_bytes)} app budget. Historical imports pause at 350 MB or earlier. Optional work pauses at 400 MB. Incoming messages still need space on Core.</p>
                 : <p>App budget of {mb(data.database_budget_bytes)}.</p>}
             {data.database_bytes > data.database_budget_bytes && <p>Above the app budget by {mb(data.database_bytes - data.database_budget_bytes)}. Check the Supabase Usage dashboard for the billing quota.</p>}
             {growth && <>
