@@ -2,7 +2,9 @@
 
 import { useSession, signOut } from 'next-auth/react';
 import { useRouter, usePathname } from 'next/navigation';
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useContext, useEffect, useState } from 'react';
+import { VideoEnabled } from '@/components/Providers';
+import { startAdaptivePolling } from '@/lib/adaptive-polling';
 import Link from 'next/link';
 import { LogOut, Menu, MessageCircle, X } from 'lucide-react';
 import VeoTelegramProfile from '@/components/VeoTelegramProfile';
@@ -14,6 +16,18 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     const { data: session, status, update } = useSession();
     const router = useRouter(), pathname = usePathname();
     const [navigationOpen, setNavigationOpen] = useState(false);
+    const [videoTasks,setVideoTasks]=useState(0);
+    const videoEnabled = useContext(VideoEnabled);
+    useEffect(()=>{
+        setVideoTasks(0);
+        if (!videoEnabled || !session?.user?.role || !session.user.telegramProfileConfirmed || session.user.suspension || session.user.workspaceUnavailable) return;
+        return startAdaptivePolling(async signal=>{
+            const result=await fetch('/api/workspace/video?count=1',{cache:'no-store',signal});
+            if (!result.ok) throw Error('Count unavailable');
+            const {count}=await result.json();
+            if(!signal.aborted)setVideoTasks(count || 0);
+        },{intervalMs:90000,maxDelayMs:600000,immediate:true});
+    },[videoEnabled,session?.user?.role,session?.user?.id,session?.user?.telegramProfileConfirmed,session?.user?.suspension,session?.user?.workspaceUnavailable]);
     const [reconnecting, setReconnecting] = useState(false), [connectionError, setConnectionError] = useState('');
     async function reconnect() {
         setReconnecting(true);setConnectionError('');
@@ -61,6 +75,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         <div className="min-w-0 flex-1">
             <header className="flex min-h-16 items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 sm:px-6 lg:px-8">
                 <Suspense fallback={<span className="text-sm text-slate-500">Workspace</span>}><VeoDashboardBreadcrumb role={session.user.role} /></Suspense>
+                {videoTasks>0 && <Link prefetch={false} role="status" href="/dashboard/video" className="ml-auto mr-3 rounded-full bg-amber-100 px-3 py-1.5 text-xs font-semibold text-amber-950">Video tasks · {videoTasks}</Link>}
                 <div className="flex shrink-0 items-center gap-3 text-xs text-slate-500"><span className="hidden sm:inline">Philippine time</span><span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 font-medium capitalize text-slate-600">{session.user.role?.replaceAll('_', ' ') || 'My account'}</span></div>
             </header>
             <main key={session.user.id} id="main-content" tabIndex={-1} className="dashboard-content min-w-0 px-4 py-6 outline-none sm:px-6 lg:px-8 lg:py-8">

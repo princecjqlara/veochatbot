@@ -6,7 +6,7 @@ import { applicationRpcs } from './lib/application-rpcs.mjs';
 const plan = schemaMigrationPlan();
 const original = plan.map(m => ({ filename: m.name, sha256: m.sha256, project_ref: RESTORED_PROJECT }));
 const evidence = {
-    functions: '5470ba39c51f22071ac854b69d792a8154afb9dbe71d6a2b4fd979323d31b214',
+    functions: '46a89e3e10c3eed1dfe64a5d84df3ab47c56e02e25e005caaaf6722fc728fc7d',
     archive_triggers: true, archive_policies: true, archive_tables: true, salary_seed: true,
     calendar_keys: true, workspace_domain: true
 };
@@ -23,6 +23,10 @@ describe('restored VEO project inventory', () => {
         expect(report.verifiedBySchema).toHaveLength(7);
     });
     it('binds the reporting hook to its exact migration receipt', () => {
+        const beforeEchoes = {...evidence, functions:'5470ba39c51f22071ac854b69d792a8154afb9dbe71d6a2b4fd979323d31b214'};
+        expect(migrationInventory(plan,legacy,RESTORED_PROJECT,beforeEchoes).failures).toHaveLength(7);
+        expect(migrationInventory(plan,legacy.filter(r=>!r.filename.startsWith('202612190001')),RESTORED_PROJECT,beforeEchoes)
+            .failures).toEqual(['202612190001_veo_archive_completed_echoes.sql']);
         const dense = {...evidence, functions:'a0e8563b29bdf527cd95e38f81a356a904c81eec7fb64f6127899a0c20cbd931'};
         expect(migrationInventory(plan,legacy,RESTORED_PROJECT,dense).failures).toHaveLength(7);
         expect(migrationInventory(plan,legacy.filter(r=>!r.filename.startsWith('202612150027')),RESTORED_PROJECT,dense)

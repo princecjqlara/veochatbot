@@ -6,7 +6,23 @@ vi.mock('next-auth/react', () => ({ useSession: m.session, signIn: m.signIn, sig
 vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: m.replace, push: m.push }), useSearchParams: () => new URLSearchParams() }));
 import VeoSignIn from './VeoSignIn';
 beforeEach(() => { vi.clearAllMocks(); m.session.mockReturnValue({ status: 'unauthenticated', data: null }); });
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+it.each([
+    ['true', 'false', 'Local test database', 'Live VEO database'],
+    ['false', 'true', 'Live VEO database', 'Local test database'],
+    ['true', 'true', 'Local test database', 'Live VEO database'],
+    ['false', 'false', 'administrator-created account', 'accounts.json']
+])('shows the correct sign-in instructions for pilot=%s and live development=%s', async (pilot, live, expected, excluded) => {
+    vi.stubEnv('NEXT_PUBLIC_VEO_LOCAL_TEST', pilot);
+    vi.stubEnv('NEXT_PUBLIC_VEO_LIVE_DEV', live);
+    let view!: ReturnType<typeof create>;
+    await act(async () => { view = create(createElement(VeoSignIn)); });
+    try {
+        const contents = JSON.stringify(view.toJSON());
+        expect(contents).toContain(expected);
+        expect(contents).not.toContain(excluded);
+    } finally { await act(async () => view.unmount()); }
+});
 it('offers email/password only for all four roles, including Owner', async () => {
     let view: any; await act(async () => { view = create(createElement(VeoSignIn)); });
     try {

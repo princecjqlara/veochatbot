@@ -67,7 +67,7 @@ for (const app of apps) if (!plan.some(row => row.appId === app.id && row.object
 const report = { at: new Date().toISOString(), scope: 'veo-only', applied: apply, origin: PUBLIC_ORIGIN, plan, probes: [], customerEventsSent: 0, customerMessagesSent: 0 };
 if (apply) {
     for (const app of apps) report.probes.push(await probe(app));
-    const backup = path.join(repo, '.vercel/veo-production-webhooks-before.json');
+    const backup = path.join(repo, '.vercel/veo-production-webhooks-before-20261228.json');
     try { await fs.writeFile(backup, JSON.stringify(before, null, 2), { flag: 'wx' }); }
     catch (error) { if (error.code !== 'EEXIST') throw error; }
     for (const change of plan.filter(change => change.from !== change.to)) {

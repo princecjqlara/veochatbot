@@ -1,13 +1,13 @@
 # Production domain configuration
 
-The production origin is **https://veoworkspace.vercel.app**. The local `.vercel/project.json` must link to the project that owns this verified production domain. Project names can differ from the public hostname.
+The production origin is **https://veoworkspace2.vercel.app**. The local `.vercel/project.json` must link to the project that owns this verified production domain. Project names can differ from the public hostname.
 
 The production environment uses:
 
 ```text
-NEXTAUTH_URL=https://veoworkspace.vercel.app
-PUBLIC_APP_URL=https://veoworkspace.vercel.app
-FACEBOOK_WEBHOOK_URL=https://veoworkspace.vercel.app/api/facebook/webhook
+NEXTAUTH_URL=https://veoworkspace2.vercel.app
+PUBLIC_APP_URL=https://veoworkspace2.vercel.app
+FACEBOOK_WEBHOOK_URL=https://veoworkspace2.vercel.app/api/facebook/webhook
 ```
 
 Retain the existing authentication, Facebook app, webhook verification, cron, database and integration credentials. Local development can continue using `NEXTAUTH_URL=http://localhost:3000`.
@@ -16,7 +16,7 @@ Retain the existing authentication, Facebook app, webhook verification, cron, da
 
 | App | Object | Production callback |
 | --- | --- | --- |
-| VEO primary app | page, ad_account, permissions | `https://veoworkspace.vercel.app/api/facebook/webhook` |
+| VEO primary app | page, ad_account, permissions | `https://veoworkspace2.vercel.app/api/facebook/webhook` |
 
 The production setup and audit scripts are restricted to VEO app `1303511521581652`. Tokko is managed separately; these scripts do not read, verify, or change its app subscriptions. Field repair is restricted to Pages subscribed to the VEO app.
 
@@ -38,7 +38,7 @@ node scripts/migrate-production-webhooks.mjs --apply
 
 The script verifies project ownership, performs the Meta verification handshake, checks a signed empty delivery through VEO's primary route, and confirms invalid signatures are rejected before changing callbacks. It saves a callback backup under `.vercel` and verifies the saved fields and versions after the update. The checks contain no customer message events.
 
-In Meta's Facebook Login settings, the primary app's Valid OAuth Redirect URIs must include `https://veoworkspace.vercel.app/api/auth/callback/facebook`. This dashboard setting is separate from the webhook subscription. The primary app's App Domains must also include `veoworkspace.vercel.app`.
+In Meta's Facebook Login settings, the primary app's Valid OAuth Redirect URIs must include `https://veoworkspace2.vercel.app/api/auth/callback/facebook`. This dashboard setting is separate from the webhook subscription. The primary app's App Domains must also include `veoworkspace2.vercel.app`.
 
 Confirm the App Domains, redirect allowlist and HTTPS privacy policy URL in the VEO Meta dashboard after cutover.
 

@@ -6,7 +6,7 @@ Audited and cleaned 2026-11-04. This records the workspace layout and the cleanu
 
 `tokko-chatbot/` is only a historical local folder name. Everything in this checkout is the VEO product:
 
-- Git remote and Vercel project: `veochatbot` (`https://veoworkspace.vercel.app`).
+- Git remote and Vercel project: `veochatbot` (`https://veoworkspace2.vercel.app`).
 - Sign-in page: `src/components/VeoSignIn.tsx` (VEO workspace login, credentials only).
 - Database: the VEO Supabase project, enforced at runtime by `src/lib/veo-database-scope.ts`.
 - Facebook OAuth: the VEO primary Meta app `1303511521581652`, enforced by `src/lib/facebook-app-config.ts`.

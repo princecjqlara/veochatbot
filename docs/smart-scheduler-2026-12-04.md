@@ -2,7 +2,7 @@
 
 The fourteen business workers remain independent. Their external requests are now coalesced into batches of at most two, and one shared queue snapshot suppresses empty work. The database provider and existing business queues remain in place.
 
-Activated on December 4, 2026 at `https://veoworkspace.vercel.app`, deployment `dpl_E4HrH88jiapNofWCiLxTGQa2iwac`. All 895 cloud regression tests, TypeScript checks and the production build passed. Public checks confirmed normal homepage/auth availability, authorization on the coordinator and rejection of an empty batch. Vercel cron definitions remain empty.
+Activated on December 4, 2026 at `https://veoworkspace2.vercel.app`, deployment `dpl_E4HrH88jiapNofWCiLxTGQa2iwac`. All 895 cloud regression tests, TypeScript checks and the production build passed. Public checks confirmed normal homepage/auth availability, authorization on the coordinator and rejection of an empty batch. Vercel cron definitions remain empty.
 
 The existing Windows task owns the runner again. Its launcher now gives Node its own hidden process and keeps stdout/stderr in the private runtime directory; the inherited-console launch did not become responsive after the initial reload. Saved job state was retained. A subsequent observation from 03:50:31 to 03:52:42 UTC recorded nine admitted jobs through five HTTP requests, fresh health snapshots and successful event recovery. Empty incentive/photo queues and the disabled chatbot were not invoked. This short observation proves activation, not a monthly usage rate.
 

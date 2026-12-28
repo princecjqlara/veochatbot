@@ -17,10 +17,12 @@ export default function VeoTelegramLink() {
             if (!signal?.aborted) { setLinked(body.linked); setIdentity(body.telegram_user_id || ''); setError(''); }
         } catch (e: any) { if (!signal?.aborted) setError(e.message || 'Telegram link status is unavailable.'); throw e; }
     }, []);
+    const linkedAlready = linked === true;
+    const enteringCode = !!code;
     useEffect(() => {
-        if (linked === true) return;
-        return startAdaptivePolling(load, { intervalMs: code ? 8000 : 30000, immediate: true });
-    }, [linked, code, load]);
+        if (linkedAlready) return;
+        return startAdaptivePolling(load, { intervalMs: enteringCode ? 8000 : 30000, immediate: !enteringCode });
+    }, [linkedAlready, enteringCode, load]);
     async function confirm() {
         if (busy || linked === null || code.length !== 48) return;
         setBusy(true); setError(''); setMessage('');

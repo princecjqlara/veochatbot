@@ -12,7 +12,7 @@ const timestamp = (value: string) => new Date(value).toLocaleString('en-PH', { t
 function WarningLinks({ warning: w }: { warning: any }) {
     return <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
         {(w.receipt_id || w.review_id) && <Link className="underline" href="/dashboard/workspace?view=receipts">Receipt</Link>}
-        {w.contact_id && <Link className="underline" href={`/dashboard/contacts/${w.contact_id}?pageId=${w.page_id}`}>Client</Link>}
+        {w.contact_id && <Link prefetch={false} className="underline" href={`/dashboard/contacts/${w.contact_id}?pageId=${w.page_id}`}>Client</Link>}
         {w.poll_url?.startsWith('https://t.me/') && <a className="underline" href={w.poll_url} target="_blank" rel="noreferrer">Telegram poll</a>}
     </div>;
 }

@@ -1,4 +1,6 @@
 import { canAutomateReply } from './human-agent-window';
+import { beginStudioReview, currentReview } from './studio-review';
+import { productionEnabled } from './video-project';
 import { getConversationForPsid, sendMessage, sendMessengerGenericCarousel } from '@/lib/facebook';
 import {
     createChatbotMediaPublicViewUrl,
@@ -492,6 +494,20 @@ export async function processDueChatbotFollowUps(input: {
             if (!await recheckAdaptiveTiming()) continue;
             const request = resolveCommercialVideoRequest({ history: conversationHistory, pageId: page.fb_page_id,
                 hasClearRequest: state?.has_clear_request, requestType: state?.request_type, requestEvidence: state?.request_evidence });
+            const existingReview = currentReview(state);
+            const studio = !existingReview && state && await productionEnabled(supabase,job.page_id) && beginStudioReview(job.page_id, config, state.collected_details,
+                request.has_clear_request, state.automation_epoch || 0, job.anchor_inbound_at);
+            if (existingReview || studio) {
+                if (studio) await saveChatbotContactState(supabase, {
+                    pageId: job.page_id, contactId: job.contact_id, existingState: state,
+                    studioReview: studio.review, hasClearRequest: true, requestType: request.request_type,
+                    requestEvidence: request.request_evidence
+                });
+                await cancelPendingChatbotFollowUps({ supabase, pageId: job.page_id, contactId: job.contact_id,
+                    reason: 'Contact is reviewing a Studio script', now });
+                result.cancelled++;
+                continue;
+            }
             if (isCommercialVideoIntake(config) && !evaluateCommercialVideoIntake(state?.collected_details || {}, request.has_clear_request).needsContinuation) {
                 await saveChatbotContactState(supabase, { pageId: job.page_id, contactId: job.contact_id, existingState: state,
                     stopReason: 'details_collected', pauseKind: 'ready_for_team', hasClearRequest: request.has_clear_request,

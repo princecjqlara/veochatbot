@@ -11,6 +11,15 @@ const button = (label: string) => view.root.findAllByType('button').find(node =>
 beforeEach(() => { vi.clearAllMocks(); vi.useFakeTimers(); vi.stubGlobal('fetch', m.fetch); m.fetch.mockResolvedValue(Response.json({ linked: true, telegram_user_id: '42' })); });
 afterEach(async () => { if (view) await act(async () => view.unmount()); vi.useRealTimers(); vi.unstubAllGlobals(); });
 const mount = async () => { await act(async () => { view = create(createElement(TelegramLink)); }); };
+it('does not issue status requests for each character in a Telegram code', async () => {
+    m.fetch.mockImplementation(async () => Response.json({ linked: false }));
+    await mount();
+    const input = view.root.findByProps({ 'aria-label': 'One-time Telegram code' });
+    for (let i=1; i<=48; i++) await act(async () => input.props.onChange({ target:{ value:'a'.repeat(i) } }));
+    expect(m.fetch).toHaveBeenCalledOnce();
+    await act(async () => { await vi.advanceTimersByTimeAsync(8000); });
+    expect(m.fetch).toHaveBeenCalledTimes(2);
+});
 const enter = async () => act(async () => view.root.findByProps({ 'aria-label': 'One-time Telegram code' }).props.onChange({ target: { value: 'a'.repeat(48) } }));
 it('opens and cancels relinking without unlinking or writing to Telegram', async () => {
     await mount(); expect(content(view.toJSON())).toContain('ID 42');

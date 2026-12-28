@@ -10,6 +10,8 @@
     "dev:ngrok": "next dev -H 0.0.0.0",
     "build": "next build",
     "start": "next start",
+    "video:check": "node scripts/studio-worker.mjs",
+    "video:worker": "node scripts/studio-worker.mjs --run",
     "lint": "eslint \"src/**/*.{ts,tsx}\"",
     "check:release": "node scripts/check-release.mjs",
     "test": "vitest run",

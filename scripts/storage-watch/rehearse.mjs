@@ -35,7 +35,7 @@ try {
         RETURNS TABLE(status integer,content text) LANGUAGE plpgsql AS $mock$
         BEGIN
           RETURN QUERY UPDATE veo_uptime.fixture f SET calls=calls+1
-            WHERE r.method='GET' AND r.uri='https://veoworkspace.vercel.app/api/cron/'||f.route
+            WHERE r.method='GET' AND r.uri='https://veoworkspace2.vercel.app/api/cron/'||f.route
             RETURNING f.status,f.payload::text;
         END $mock$;
     `;

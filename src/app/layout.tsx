@@ -19,7 +19,7 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning>
       <body className={inter.className}>
-        <Providers>
+        <Providers videoEnabled={Boolean(process.env.VEO_PRODUCTION_PAGE_IDS?.trim())}>
           <ToastProvider>
             {children}
           </ToastProvider>

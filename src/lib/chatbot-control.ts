@@ -12,6 +12,7 @@ export type ChatbotStopReason =
     | 'manual';
 
 export type ChatbotContactState = {
+    studio_review?: import('./studio-review').StudioReview | null;
     sales_progress?: import('@/lib/chatbot-sales-assistant').SalesProgress;
     id?: string;
     page_id: string;
@@ -198,6 +199,7 @@ export async function saveChatbotContactState(
         botRepliedAt?: string;
         stopReason?: ChatbotStopReason | null;
         pauseKind?: ChatbotContactState['pause_kind'];
+        studioReview?: import('./studio-review').StudioReview;
         humanActivityAt?: string;
         hasClearRequest?: boolean;
         requestType?: ChatbotContactState['request_type'];
@@ -236,6 +238,7 @@ export async function saveChatbotContactState(
         last_inbound_at: input.inboundAt || input.existingState?.last_inbound_at || null,
         last_bot_reply_at: input.botRepliedAt || input.existingState?.last_bot_reply_at || null,
         updated_at: now.toISOString(),
+        ...(input.studioReview ? { studio_review: input.studioReview } : {}),
         ...(input.pauseKind !== undefined ? { pause_kind: input.pauseKind } : {}),
         ...(input.humanActivityAt ? { last_human_activity_at: input.humanActivityAt } : {}),
         ...(input.hasClearRequest !== undefined ? { has_clear_request: input.hasClearRequest } : {}),
@@ -253,15 +256,17 @@ export async function saveChatbotContactState(
             .eq('status', input.existingState!.status);
         if (input.existingState!.status === 'stopped') update = update.eq('stop_reason', input.existingState!.stop_reason);
         if (input.existingState!.updated_at) update = update.eq('updated_at', input.existingState!.updated_at);
-        result = await update;
+        result = input.studioReview ? await update.select('contact_id').maybeSingle() : await update;
     } else {
-        result = await query.upsert(payload, {
+        const insert = query.upsert(payload, {
             onConflict: 'page_id,contact_id',
             ...((!stopReason || stopReason === 'details_collected') && !input.existingState ? { ignoreDuplicates: true } : {})
         });
+        result = input.studioReview ? await insert.select('contact_id').maybeSingle() : await insert;
     }
     const { error } = result;
     if (error) throw new Error(error.message || 'Could not save chatbot contact state');
+    if (input.studioReview && !result.data) throw new Error('Concurrent script review change');
 }
 
 export function getChatbotStateStopReason(

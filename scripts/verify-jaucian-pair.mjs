@@ -14,7 +14,7 @@ const readLink=root=>JSON.parse(fs.readFileSync(root+'/.vercel/project.json','ut
 const privateSetting=entry=>entry.type==='sensitive' && entry.target.length===1 && !entry.gitBranch;
 try {
     const app=readLink('.'),bot=readLink('../../SENIOR MANAGER');
-    assert(app.projectName==='veoworkspace' && bot.projectName==='veo-jaucian' &&
+    assert(app.projectName==='veoworkspace2' && bot.projectName==='veo-jaucian2' &&
         bot.orgId===app.orgId && bot.projectId && app.projectId!==bot.projectId);
     const veo=await verifyDeployment();
     const token=await credential();
@@ -30,7 +30,7 @@ try {
         get(bot,9),get(bot,10,'/env'),get(app,10,'/env'),get(bot,9,'/domains')
     ]);
     assert(project.name===bot.projectName && project.accountId===app.orgId && project.id===bot.projectId);
-    const verifiedDomain=domainList.domains.some(d=>d.name==='veo-jaucian.vercel.app' && d.verified && !d.gitBranch && !d.redirect);
+    const verifiedDomain=domainList.domains.some(d=>d.name==='veo-jaucian2.vercel.app' && d.verified && !d.gitBranch && !d.redirect);
     const production=vars=>vars.envs.filter(e=>e.target?.includes('production') && !e.gitBranch);
     const botSettings=production(botVars);
     const missing=required.filter(key=>botSettings.filter(e=>e.key===key).length!==1);

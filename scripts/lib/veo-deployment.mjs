@@ -12,7 +12,7 @@ const privateShardKeys=['VEO_SHARD_02_SECRET_KEY','VEO_SHARD_02_DATA_KEY'];
 
 // No values, encrypted fields, domains, account names or project IDs in reports.
 export function deploymentInventory(link,project,envs,engine) {
-    if (link.projectName!=='veoworkspace' || !link.projectId || !link.orgId || project.id!==link.projectId ||
+    if (link.projectName!=='veoworkspace2' || !link.projectId || !link.orgId || project.id!==link.projectId ||
         project.name!==link.projectName || project.accountId!==link.orgId || !Array.isArray(envs))
         throw Error('Vercel project identity unavailable');
     const production=new Set(envs.filter(item=>Array.isArray(item.target)&&item.target.includes('production')&&!item.gitBranch)

@@ -254,6 +254,7 @@ function createSupabaseMock(options?: {
 }
 
 function createPhotoChatbotSupabaseMock(options: {
+    studioReview?: import('@/lib/studio-review').StudioReview;
     pipelineStage?: string;
     pipelineSource?: string;
     stopReason?: string;
@@ -322,6 +323,11 @@ function createPhotoChatbotSupabaseMock(options: {
     };
 
     const from = vi.fn((table: string) => {
+        if (table === 'veo_video_projects' || table === 'veo_video_settings') {
+            const chain = {select:()=>chain,eq:()=>chain,not:()=>chain,
+                maybeSingle:async()=>({data:table==='veo_video_settings'?{enabled:true}:null})};
+            return chain;
+        }
         if (table === 'pages') {
             return {
                 select: vi.fn().mockReturnValue({
@@ -401,6 +407,7 @@ function createPhotoChatbotSupabaseMock(options: {
                                     missing_details: [], started_at: '2026-10-04T09:00:00Z'
                                 } : options.activeState ? {
                                     status: 'active', collected_details: options.collectedDetails || {}, missing_details: ['Name', 'Budget'],
+                                    studio_review: options.studioReview,
                                     detail_collection_target: options.detailTarget,
                                     window_expires_at: new Date(Date.now() + 7 * 86400000).toISOString(),
                                     started_at: '2026-10-04T09:00:00Z',
@@ -417,7 +424,9 @@ function createPhotoChatbotSupabaseMock(options: {
                 }),
                 update: (payload: unknown) => {
                     contactStateUpsert(payload, { conditionalUpdate: true });
-                    const chain: any = { eq: () => chain, then: (resolve: any) => Promise.resolve({ error: null }).then(resolve) };
+                    const chain: any = { eq: () => chain, select: () => chain,
+                        maybeSingle: async () => ({ data: { contact_id: 'contact_row_1' }, error: null }),
+                        then: (resolve: any) => Promise.resolve({ error: null }).then(resolve) };
                     return chain;
                 },
                 upsert: contactStateUpsert
@@ -1245,6 +1254,58 @@ describe('POST /api/facebook/webhook', () => {
             ...(stops ? { pause_kind: 'ready_for_team' } : {})
         }), expect.anything());
     });
+
+    it('sends a complete, requested brief directly to the remote script queue without a second model call', async ()=>{
+        vi.stubEnv('VEO_PRODUCTION_PAGE_IDS','page_row_1');
+        try {
+            const db=createPhotoChatbotSupabaseMock({commercialVideo:true,activeState:true,savedRequest:true,knownContact:true,
+                collectedDetails:{'Business Name':'Shop','Page / Social Media Link':'https://example.com','Business Location':'Cebu',
+                    'Goal ng video':'Promote bread','Preferred Video Length':'24 seconds','Preferred Style':'Cinematic',
+                    'Portrait or Landscape?':'Portrait','Contact Number':'09171234567'}});
+            mocks.getSupabaseAdmin.mockReturnValue(db);
+            expect((await replayMessage(Date.now()-5000,'Please create a free script')).status).toBe(200);
+            expect(mocks.generateChatbotResponse).not.toHaveBeenCalled();
+            expect(db.contactStateUpsert).toHaveBeenCalledWith(expect.objectContaining({
+                studio_review:expect.objectContaining({phase:'queued',version:1}),status:'active'
+            }),expect.anything());
+        } finally {vi.unstubAllEnvs();}
+    });
+
+    it('queues an automatic draft instead of sending the old handoff on enabled pages', async () => {
+        vi.stubEnv('VEO_STUDIO_PAGE_IDS', 'page_row_1');
+        try {
+            const details = { 'Business Name': 'Bakery', 'Page / Social Media Link': 'https://example.com', 'Business Location': 'Manila',
+                'Goal ng video': 'Promote bread', 'Preferred Video Length': '24 seconds', 'Preferred Style': 'Cinematic',
+                'Portrait or Landscape?': 'Portrait', 'Contact Number': '09171234567' };
+            const db = createPhotoChatbotSupabaseMock({ commercialVideo: true, activeState: true });
+            mocks.getSupabaseAdmin.mockReturnValue(db);
+            mocks.generateChatbotResponse.mockResolvedValueOnce({ messages: ['Ipapasa sa team'], knowledge: [],
+                collected_details: details, missing_details: [], details_complete: true, has_clear_request: true, request_type: 'free_script' });
+            expect((await replayMessage(Date.now() - 5000, 'Free script please')).status).toBe(200);
+            expect(db.contactStateUpsert).toHaveBeenCalledWith(expect.objectContaining({
+                studio_review: expect.objectContaining({ phase: 'queued', version: 1 }), status: 'active'
+            }), expect.anything());
+            expect(mocks.sendMessage.mock.calls[0][3]).toContain('draft');
+            expect(db.followUpJobsUpsert).not.toHaveBeenCalled();
+        } finally { vi.unstubAllEnvs(); }
+    });
+
+    it.each([['APPROVE V1', 'approved'], ['Revise the ending', 'queued'], ['Okay', 'review']])(
+        'routes %s during script review without calling the sales model', async (text, phase) => {
+            const db = createPhotoChatbotSupabaseMock({ commercialVideo: true, activeState: true, savedRequest: true,
+                studioReview: { id: 'draft', epoch: 0, policy: 1, version: 1, phase: 'review', request: 'request',
+                    anchor: new Date(Date.now() - 30000).toISOString(), deliveredAt: new Date(Date.now() - 15000).toISOString(),
+                    script: 'Sample copy', messageId: 'sent' } });
+            mocks.getSupabaseAdmin.mockReturnValue(db);
+            expect((await replayMessage(Date.now() - 5000, text)).status).toBe(200);
+            expect(mocks.generateChatbotResponse).not.toHaveBeenCalled();
+            expect(mocks.sendMessage).toHaveBeenCalledTimes(1);
+            if (phase !== 'review') expect(db.contactStateUpsert).toHaveBeenCalledWith(expect.objectContaining({
+                studio_review: expect.objectContaining({ phase, version: phase === 'queued' ? 2 : 1 })
+            }), expect.anything());
+            expect(db.contactStateUpsert).toHaveBeenLastCalledWith(expect.objectContaining(phase === 'approved'
+                ? { status: 'stopped', pause_kind: 'ready_for_team' } : { status: 'active' }), expect.anything());
+        });
 
     it('keeps a payment failure retryable and reports only the category to the worker', async () => {
         mocks.getSupabaseAdmin.mockReturnValue(createPhotoChatbotSupabaseMock());

@@ -32,7 +32,7 @@ export function createSharedJsonPolling() {
         if (!scope.trim() || !resource.trim() || !Number.isFinite(options.intervalMs) || options.intervalMs <= 0) {
             throw Error('Shared polling requires an explicit scope, resource and positive interval');
         }
-        const key = JSON.stringify([scope, resource, options.intervalMs, options.maxDelayMs ?? 120_000,
+        const key = JSON.stringify([scope, resource, options.intervalMs, options.maxDelayMs ?? 120_000, options.idleIntervalMs,
             environmentId(options.visibility ?? (typeof document === 'undefined' ? undefined : document)),
             environmentId(options.connectivity ?? (typeof window === 'undefined' ? undefined : window))]);
         let entry = entries.get(key) as Entry<T> | undefined;

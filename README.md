@@ -2,6 +2,10 @@
 
 VEO collects Facebook Page inquiries, tracks sales and verified payments, and helps staff follow up with individual customers.
 
+## Video orders
+
+See [Video orders and Studio setup](docs/video-production.md) for script approval, assignment, staff uploads, video revisions and payment reminders. Studio manages Drive. VEO gives the assigned staff member the resource link and sends the customer the separate output link when Studio finishes.
+
 ## Service orders and subscriptions
 
 Open Receipts and choose **New service / subscription**. Select the client and seller, describe the service, then enter the price and start date. **Service first** creates an unpaid order. It creates no receipt, payment or commission. As with other orders, creating one can stop automated sales follow-ups for the client.
@@ -248,7 +252,7 @@ src/
 
 ## Deployment
 
-Production runs at https://veoworkspace.vercel.app. The Vercel project `veoworkspace` deploys the `main` branch of `princecjqlara/veochatbot`. The dashboard uses VEO account sign-in. Page connections use the primary VEO Meta app, ID `1303511521581652`.
+Production runs at https://veoworkspace2.vercel.app. The Vercel project `veoworkspace` deploys the `main` branch of `princecjqlara/veochatbot`. The dashboard uses VEO account sign-in. Page connections use the primary VEO Meta app, ID `1303511521581652`.
 
 See [production domain configuration](docs/production-domain.md) for authentication and webhook URLs and [local cron setup](docs/local-cron.md) for scheduled jobs.
 

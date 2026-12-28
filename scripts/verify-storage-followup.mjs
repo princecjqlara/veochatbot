@@ -11,7 +11,7 @@ const { encode } = createRequire(import.meta.url)('next-auth/jwt');
 const env = parseEnv(fs.readFileSync('.env.local', 'utf8')), target = assertProjectCredentials(env, 'mjuluaqrvbnycisnarzi');
 const db = new pg.Client({ connectionString: target.connectionString, ssl: { rejectUnauthorized: false }, connectionTimeoutMillis: 8000, query_timeout: 4000 });
 db.on('error', () => {});
-const origin = 'https://veoworkspace.vercel.app', report = { at: new Date().toISOString(), origin, checks: [] };
+const origin = 'https://veoworkspace2.vercel.app', report = { at: new Date().toISOString(), origin, checks: [] };
 let cookie;
 async function get(route, authenticated = true) {
     const start = performance.now(), response = await fetch(origin + route, { headers: authenticated ? { Cookie: cookie } : {},

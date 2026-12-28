@@ -11,7 +11,7 @@ Read-only production observations at 2026-12-04 09:51–09:53 UTC (17:51–17:53
 - Vercel production deployment: `dpl_CtVziA2yPZcYhqNtGFPQda28JLGA`, READY. The project response supplies no Git commit SHA, so local HEAD `72a9a6733b6b7c0b9e592f250659a5370fcdc555` is **not** established as the production source. Do not deploy the entire dirty tree.
 - Supabase project: `mjuluaqrvbnycisnarzi`. All 211 recorded migration fingerprints match local files, allowing LF/CRLF representations. Four local migration filenames lack ledger receipts. Absence of a receipt does not mean absence of the feature.
 - Direct catalog inspection confirms the salary seed checkpoint, patched maintenance body, scheduler work probe and scheduler health snapshot are installed. The earlier audit describing the salary patch as inactive is superseded. These are existing improvements, not savings from this release.
-- The Windows scheduler targets `https://veoworkspace.vercel.app`, reports running, and has a fresh heartbeat. Vercel reports zero cron definitions. cron-job.org ownership has not been established or configured.
+- The Windows scheduler targets `https://veoworkspace2.vercel.app`, reports running, and has a fresh heartbeat. Vercel reports zero cron definitions. cron-job.org ownership has not been established or configured.
 - The supplied plan identified 179 changed entries; the initial Git inspection confirmed that dirty state. New work is confined to `scripts/performance/` and this document. Evidence stays in ignored `.vercel/performance-baseline/`.
 
 ## Architecture map

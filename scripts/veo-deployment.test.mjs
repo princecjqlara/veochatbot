@@ -1,7 +1,7 @@
 import {it,expect} from 'vitest';
 import {deploymentInventory} from './lib/veo-deployment.mjs';
-const link={projectName:'veoworkspace',projectId:'p',orgId:'o'};
-const project={id:'p',accountId:'o',name:'veoworkspace',paused:true};
+const link={projectName:'veoworkspace2',projectId:'p',orgId:'o'};
+const project={id:'p',accountId:'o',name:'veoworkspace2',paused:true};
 it('distinguishes production keys from previews without exporting values',()=>{
     const result=deploymentInventory(link,project,[
         {key:'VEO_JAUCIAN_URL',target:['production'],value:'private-host'},

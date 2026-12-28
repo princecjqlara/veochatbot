@@ -3,6 +3,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { getSupabaseAdmin } from '@/lib/supabase';
 import { uuid } from '@/lib/veo-workspace';
 import { connectedVeoTenant, veoDirectory } from '@/lib/veo-jaucian';
+import {productionPages,videoStage} from '@/lib/video-project';
 import { requestDeadline } from '@/lib/request-deadline';
 import { isSupabaseUnavailable } from '@/lib/supabase-errors';
 export const dynamic = 'force-dynamic';
@@ -61,6 +62,24 @@ async function postHandoff(request: NextRequest, db: HandoffDb, signal: AbortSig
             if (isSupabaseUnavailable(result.error)) throw result.error;
             if (result.error) return NextResponse.json({ error: result.error.code === '23505' ? 'A different Telegram identity is already linked; ask your supervisor to review it' : 'Link code expired or already used; create a new code in your VEO profile' }, { status: result.error.code === '23505' ? 409 : 400 });
             return NextResponse.json({ ok: true, tenant_id: body.tenant_id, ...result.data }, { headers: { 'Cache-Control': 'no-store' } });
+        }
+        if(body.resource==='intake'&&['video_pending','video_render','video_ack'].includes(body.action)){
+            const pages=productionPages().filter(uuid);
+            if(process.env.VEO_VIDEO_PROVIDER!=='hosted_studio'||!pages.length||!videoStage('assignment'))return NextResponse.json({ok:true,tenant_id:body.tenant_id,items:[]});
+            const chats=(process.env.VEO_APPROVED_TELEGRAM_CHAT_IDS||'').split(',').map(s=>s.trim());
+            const id=body.data?.notice_id,ack=body.data?.message_id;
+            const pending=body.action==='video_pending',acknowledging=body.action==='video_ack';
+            if(!pending&&(!uuid(id)||!Number.isSafeInteger(body.chat_id)||!chats.includes(String(body.chat_id))||
+                (acknowledging&&(!Number.isSafeInteger(ack)||ack<=0))))return NextResponse.json({error:'Invalid production notice'}, {status:400});
+            const result=await db.rpc('veo_video_notices',{p_tenant:body.tenant_id,p_pages:pages,p_id:pending?null:id,p_chat:pending?null:body.chat_id,p_ack:acknowledging?ack:null});
+            if(result.error)throw Error('Production notice unavailable');
+            if(acknowledging)return NextResponse.json({ok:true,tenant_id:body.tenant_id,acknowledged:result.data?.acknowledged===true});
+            const items=result.data.filter((r:any)=>chats.includes(String(r.chat_id))&&Number.isSafeInteger(r.telegram_user_id));
+            if(pending)return NextResponse.json({ok:true,tenant_id:body.tenant_id,items});
+            const item=items.find((r:any)=>r.telegram_user_id===body.telegram_user_id&&r.notice_id===id);
+            if(!item)return NextResponse.json({error:'Production notice is no longer current.'},{status:409});
+            const titles:Record<string,string>={playback:'Verify the private video and QA report before sending the preview.',final:'Client approved the video. Review the balance and choose how to release the outputs.',staff:'Client approved the script. Open the Close Deal form.',uploads:'Check the raw media in the Close Deal form.',failed:'Production needs staff review.'};
+            return NextResponse.json({ok:true,tenant_id:body.tenant_id,...item,text:(item.reminder?'Reminder · ':'')+'VEO video '+item.ref+' · '+titles[item.phase]});
         }
         if (body.resource === 'intake') {
             if (Buffer.byteLength(raw) > 20000) return NextResponse.json({ error: 'Intake request too large' }, { status: 413 });

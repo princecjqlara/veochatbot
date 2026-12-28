@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabase';
 import { dealReviewScope } from '@/lib/veo-deal-review';
+import {productionPages,videoStage} from '@/lib/video-project';
 import { uuid } from '@/lib/veo-workspace';
 import { readVeoRpc } from '@/lib/veo-report-read';
 import { isSupabaseUnavailable } from '@/lib/supabase-errors';
@@ -40,7 +41,12 @@ export async function GET(request: NextRequest) {
             db.from('veo_payments').select('id,order_id,kind,amount_minor,reference,occurred_at').in('order_id', ids).order('occurred_at'),
             db.from('veo_service_terms').select('order_id,root_id,billing,service_name,starts_on,months,unit_minor,period_no').in('order_id', ids)
         ])).map(checked) : [[], []];
-        return reply({ contact: client, orders: sellerOrders, closed_deals: deals, payments: payments || [], service_terms: terms || [] });
+        let video=false;
+        if(process.env.VEO_VIDEO_PROVIDER==='hosted_studio'&&productionPages().includes(client.page_id)&&videoStage('uploads')){
+            const settings=checked(await db.from('veo_video_settings').select('enabled').eq('tenant_id',scope.tenant_id).eq('page_id',client.page_id).maybeSingle());
+            video=settings?.enabled===true;
+        }
+        return reply({ ...(video?{video}:{}),contact: client, orders: sellerOrders, closed_deals: deals, payments: payments || [], service_terms: terms || [] });
     } catch (error: any) {
         const status = error.status || 503;
         return reply({ error: status === 503 ? 'Client orders are temporarily unavailable. Your client details have not been removed. Please retry.' : error.message || 'Client unavailable.' }, status);

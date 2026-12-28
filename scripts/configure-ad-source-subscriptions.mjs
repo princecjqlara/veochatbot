@@ -3,7 +3,7 @@ import {createRequire} from 'node:module';
 import pg from 'pg';
 const {parse}=createRequire(import.meta.url)('../../node_modules/dotenv');
 const env=parse(fs.readFileSync(new URL('../.env.local',import.meta.url)));
-const apply=process.argv.includes('--apply'),base='https://veoworkspace.vercel.app',required=['messages','messaging_postbacks','message_echoes','messaging_referrals'];
+const apply=process.argv.includes('--apply'),base='https://veoworkspace2.vercel.app',required=['messages','messaging_postbacks','message_echoes','messaging_referrals'];
 const ids=['656646850875530','717828411409985','725843003947429','619355471260631','781078668411527'];
 if(env.FACEBOOK_CLIENT_ID !== '1303511521581652') throw Error('VEO primary app required');
 const configs=[{id:env.FACEBOOK_CLIENT_ID,secret:env.FACEBOOK_CLIENT_SECRET,path:'/api/facebook/webhook'}];

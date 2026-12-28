@@ -1059,7 +1059,7 @@ export default function ContactsPage() {
                                                 </div>
                                             )}
                                             <div>
-                                                <Link href={`/dashboard/contacts/${contact.id}?pageId=${selectedPageId || contact.page_id}`} className="font-semibold text-sm text-blue-800 hover:underline">
+                                                <Link prefetch={false} href={`/dashboard/contacts/${contact.id}?pageId=${selectedPageId || contact.page_id}`} className="font-semibold text-sm text-blue-800 hover:underline">
                                                     {contact.name || 'Unnamed Contact'}
                                                 </Link>
                                                 <p className="font-mono text-xs text-gray-500">
@@ -1165,7 +1165,7 @@ export default function ContactsPage() {
                                                     : '—'}
                                         </div>
                                     </td>}
-                                    <td><Link href={`/dashboard/contacts/${contact.id}?pageId=${selectedPageId || contact.page_id}`} className="inline-block rounded-lg border border-gray-300 px-3 py-2 text-xs font-semibold hover:bg-gray-50">View profile</Link><p className="mt-2 text-[11px] text-gray-500">Bot permission {contact.chatbot_enabled === false ? 'off' : 'on'}</p></td>
+                                    <td><Link prefetch={false} href={`/dashboard/contacts/${contact.id}?pageId=${selectedPageId || contact.page_id}`} className="inline-block rounded-lg border border-gray-300 px-3 py-2 text-xs font-semibold hover:bg-gray-50">View profile</Link><p className="mt-2 text-[11px] text-gray-500">Bot permission {contact.chatbot_enabled === false ? 'off' : 'on'}</p></td>
                                 </tr>
                             ))
                         )}

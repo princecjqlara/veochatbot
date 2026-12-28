@@ -4,7 +4,7 @@ import pg from 'pg';
 import { createRequire } from 'node:module';
 const { encode } = createRequire(import.meta.url)('next-auth/jwt');
 const receipt = JSON.parse(fs.readFileSync('.vercel/workspace-launch-receipt.json', 'utf8'));
-const origin = 'https://veoworkspace.vercel.app', day = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+const origin = 'https://veoworkspace2.vercel.app', day = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
 const db = new pg.Client({ connectionString: process.env.DATABASE_POOLER_URL_5432 || process.env.DATABASE_URL, ssl: { rejectUnauthorized: false }, connectionTimeoutMillis: 15000, query_timeout: 45000 });
 const result = { verified_at: new Date().toISOString(), checks: {}, passed: false };
 async function headers(id) { const token = await encode({ secret: process.env.NEXTAUTH_SECRET, maxAge: 300, token: { id } }); return { Cookie: `__Secure-next-auth.session-token=${token}; next-auth.session-token=${token}` }; }
@@ -63,7 +63,7 @@ try {
     const secretHeaders = { Authorization: `Bearer ${process.env.VEO_JAUCIAN_SECRET}` };
     const report = await get(`/api/workspace/handoff?tenant_id=${receipt.id}&report_date=${day}&include_operations=1`, secretHeaders);
     assert.equal(report.status, 200); assert.equal(report.body.report_version, 2); assert(report.body.teams.every(t => t.access_signature));
-    const workforceResponse = await fetch(`https://veo-jaucian.vercel.app/api/veo/workspace?tenant_id=${receipt.id}&resource=workforce&limit=8`, { headers: secretHeaders, signal: AbortSignal.timeout(90000) });
+    const workforceResponse = await fetch(`https://veo-jaucian2.vercel.app/api/veo/workspace?tenant_id=${receipt.id}&resource=workforce&limit=8`, { headers: secretHeaders, signal: AbortSignal.timeout(90000) });
     const workforce = await workforceResponse.json(); assert.equal(workforceResponse.status, 200); assert.equal(workforce.tenant_id, receipt.id); assert(Array.isArray(workforce.workers));
     result.checks.authoritative_shift_reports_and_existing_bot_workforce = true;
     result.telegram_mapping = { mapped: workforce.mapped_total, unmapped: workforce.unmapped, teams: workspace.body.teams.filter(t => t.telegram_chat_id).length };

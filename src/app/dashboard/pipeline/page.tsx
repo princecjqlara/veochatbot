@@ -22,6 +22,8 @@ type ChatbotState = {
     collected_details: Record<string, string> | null;
     missing_details: string[] | null;
     stop_reason: string | null;
+    studio_review?: import('@/lib/studio-review').StudioReview | null;
+    automation_epoch?: number;
     last_inbound_at: string | null;
     last_bot_reply_at: string | null;
     updated_at: string;
@@ -94,6 +96,17 @@ function contactReadiness(state: ChatbotState | null, progress: PipelineContact[
         };
     }
 
+    const review = state.studio_review;
+    if (review && review.epoch === (state.automation_epoch || 0) && (state.status === 'active' || review.phase === 'approved')) {
+        const approved = review.phase === 'approved';
+        return {
+            label: approved ? 'Script approved' : review.phase === 'failed' ? 'Script generation failed'
+                : review.phase === 'review' ? 'Awaiting client review' : 'Preparing script',
+            description: approved ? 'Staff needed to close the deal or create an order' : 'Script V' + review.version,
+            className: approved ? 'border-amber-700 bg-amber-50 text-amber-950' : 'border-blue-600 bg-blue-50 text-blue-900',
+            icon: approved ? CheckCircle2 : CircleDashed
+        };
+    }
     const collectedCount = progress.collected_count;
     const missingCount = progress.missing_details.length;
 
@@ -204,7 +217,7 @@ export default function PipelinePage() {
                 setContacts(pipeline.contacts);setCounts(pipeline.stageCounts);setTotal(pipeline.total);setStageSync(pipeline.stage_sync);setLoading(false);setError('');
             },
             onError: e => { if (!saving.current) { setError(e instanceof Error ? e.message : 'Could not load the pipeline');setLoading(false); } }
-        }, { intervalMs: process.env.NEXT_PUBLIC_VEO_LOCAL_BACKEND === 'true' ? 300_000 : 15_000, immediate: true });
+        }, { intervalMs: process.env.NEXT_PUBLIC_VEO_LOCAL_BACKEND === 'true' ? 300_000 : 15_000, idleIntervalMs: 60_000, immediate: true });
         polling.current = subscription;
         return () => { subscription.stop();if (polling.current === subscription) polling.current = null; };
     }, [pollingScope, pageId, page, pageSize, stage, search, detailsFilter, loadPipeline]);
@@ -503,6 +516,12 @@ export default function PipelinePage() {
                                                             </div>
                                                         ) : <p className="mt-2 text-xs font-semibold text-green-700">No missing requested details.</p>}
                                                         <dl className="mt-4 space-y-2 border-t border-gray-300 pt-3 text-xs">
+                                                            {contact.chatbot_state?.studio_review?.phase === 'approved' && (
+                                                                <div className="col-span-full rounded border border-amber-300 bg-amber-50 p-3">
+                                                                    <dt className="font-semibold">Client approved script V{contact.chatbot_state.studio_review.version}</dt>
+                                                                    <dd className="mt-2 whitespace-pre-wrap">{contact.chatbot_state.studio_review.script}</dd>
+                                                                </div>
+                                                            )}
                                                             {contact.chatbot_state?.sales_progress && <>
                                                                 <div><dt className="text-gray-500">Sales stage / priority</dt><dd className="font-semibold">{contact.chatbot_state.sales_progress.stage?.replaceAll('_', ' ')} / {contact.chatbot_state.sales_progress.temperature || 'warm'}</dd></div>
                                                                 <div><dt className="text-gray-500">Last question</dt><dd>{contact.chatbot_state.sales_progress.last_question || '—'}</dd></div>

@@ -1,5 +1,7 @@
 export type AdaptivePollingOptions = {
     intervalMs: number; immediate?: boolean; maxDelayMs?: number;
+    /** For passive dashboards only. After two minutes of inactivity, slow the timer until interaction. */
+    idleIntervalMs?: number;
     visibility?: Pick<Document, 'hidden' | 'addEventListener' | 'removeEventListener'>;
     connectivity?: { readonly online: boolean; addEventListener: Window['addEventListener']; removeEventListener: Window['removeEventListener'] };
 };
@@ -13,6 +15,9 @@ export function createAdaptivePoller(task: (signal: AbortSignal) => Promise<unkn
     });
     let stopped = false, running = false, failures = 0, retryAt = 0, refreshPending = false;
     let nextRunAt = Date.now() + (options.immediate ? 0 : options.intervalMs);
+    let lastInteraction = Date.now(), activeDeadline = nextRunAt;
+    const activityEvents = options.idleIntervalMs && options.idleIntervalMs > options.intervalMs
+        ? ['pointerdown', 'keydown', 'wheel', 'touchstart'] : [];
     let timer: ReturnType<typeof setTimeout> | undefined, controller: AbortController | undefined;
     const paused = () => visibility?.hidden || connectivity?.online === false;
     const schedule = () => {
@@ -37,18 +42,31 @@ export function createAdaptivePoller(task: (signal: AbortSignal) => Promise<unkn
             nextRunAt = Date.now() + Math.min(cap, options.intervalMs * 2 ** failures);
             if (failures > 0) retryAt = Math.max(retryAt, nextRunAt);
             if (refreshPending && failures === 0) nextRunAt = Date.now();
+            activeDeadline = nextRunAt;
+            if (!refreshPending && !failures && visibility && activityEvents.length && Date.now() - lastInteraction >= 120000) {
+                nextRunAt = Date.now() + options.idleIntervalMs!;
+            }
             refreshPending = false;
             schedule();
         }
     };
+    const onActivity = () => {
+        lastInteraction = Date.now();
+        if (stopped || running || paused() || activeDeadline >= nextRunAt) return;
+        nextRunAt = activeDeadline;
+        schedule();
+    };
     const onVisibility = () => {
         if (timer) clearTimeout(timer);
         if (!stopped && !paused() && !running) {
+            lastInteraction = Date.now();
+            nextRunAt = Math.min(nextRunAt, activeDeadline);
             if (Date.now() >= Math.max(nextRunAt, retryAt)) void run();
             else schedule();
         }
     };
     visibility?.addEventListener('visibilitychange', onVisibility);
+    for (const event of activityEvents) visibility?.addEventListener(event, onActivity, { passive: true });
     connectivity?.addEventListener('online', onVisibility);
     connectivity?.addEventListener('offline', onVisibility);
     if (options.immediate) void run(); else schedule();
@@ -57,6 +75,7 @@ export function createAdaptivePoller(task: (signal: AbortSignal) => Promise<unkn
         if (timer) clearTimeout(timer);
         controller?.abort();
         visibility?.removeEventListener('visibilitychange', onVisibility);
+        for (const event of activityEvents) visibility?.removeEventListener(event, onActivity);
         connectivity?.removeEventListener('online', onVisibility);
         connectivity?.removeEventListener('offline', onVisibility);
     };

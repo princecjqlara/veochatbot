@@ -7,14 +7,14 @@ import { parseEnv } from 'node:util';
 const tenant = JSON.parse(fs.readFileSync('.vercel/workspace-launch-receipt.json', 'utf8')).id;
 const authIndex = process.argv.indexOf('--auth-env');
 const auth = authIndex < 0 ? process.env : parseEnv(fs.readFileSync(process.argv[authIndex + 1], 'utf8'));
-const origin = auth.VEO_JAUCIAN_URL || 'https://veo-jaucian.vercel.app';
+const origin = auth.VEO_JAUCIAN_URL || 'https://veo-jaucian2.vercel.app';
 const report = { at: new Date().toISOString(), manualDispatch: false, messagesSent: 0 };
 const db = new pg.Client({ connectionString: process.env.DATABASE_POOLER_URL_5432 || process.env.DATABASE_URL,
  ssl: { rejectUnauthorized: false }, connectionTimeoutMillis: 10000, query_timeout: 20000 });
 try {
  // Queue retrieval is part of bot health even when the delivery outbox is empty.
  // A healthy scheduler alone does not prove that VEO can return client offers.
- const pending = await fetch('https://veoworkspace.vercel.app/api/workspace/handoff', {
+ const pending = await fetch('https://veoworkspace2.vercel.app/api/workspace/handoff', {
   method: 'POST', headers: { Authorization: 'Bearer ' + auth.VEO_JAUCIAN_SECRET, 'Content-Type': 'application/json' },
   body: JSON.stringify({ resource: 'intake', tenant_id: tenant, action: 'pending', data: {} }), signal: AbortSignal.timeout(18000)
  });

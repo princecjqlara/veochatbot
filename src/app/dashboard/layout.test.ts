@@ -6,6 +6,15 @@ vi.mock('next-auth/react', () => ({ useSession: m.session, signOut: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: m.push }), usePathname: () => '/dashboard/workspace', useSearchParams: () => m.params }));
 vi.mock('next/link', () => ({ default: ({ href, children, ...props }: any) => createElement('a', { href, ...props }, children) }));
 import Layout from './layout';
+it('skips video badge reads when production is disabled',async()=>{
+    const fetcher=vi.fn(async()=>Response.json({count:0}));
+    vi.stubGlobal('fetch',fetcher);
+    vi.stubGlobal('document',{ hidden:false });
+    m.session.mockReturnValue({status:'authenticated',data:{user:{id:'head',role:'owner',telegramProfileConfirmed:true}}});
+    let view:any;
+    await act(async()=>{view=create(createElement(Layout,null,createElement('div')));});
+    try { expect(fetcher).not.toHaveBeenCalled(); } finally { await act(async()=>view.unmount()); }
+});
 it('withholds private tools during an outage and rechecks the session on reconnect', async () => {
     const update = vi.fn().mockResolvedValue({ user: { workspaceUnavailable: true } });
     m.session.mockReturnValue({ status: 'authenticated', update, data: { user: { id: 'member', workspaceUnavailable: true } } });

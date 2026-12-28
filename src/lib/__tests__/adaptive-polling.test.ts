@@ -1,6 +1,30 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { startAdaptivePolling } from '../adaptive-polling';
 afterEach(() => { vi.useRealTimers(); });
+it('slows passive dashboards, resumes when due, and respects retry deadlines on input',async()=>{
+    vi.useFakeTimers();
+    const listeners = new Map<string, () => void>();
+    const visibility={hidden:false,addEventListener:vi.fn((key,fn)=>listeners.set(key,fn)),removeEventListener:vi.fn(key=>listeners.delete(key))};
+    const task=vi.fn().mockResolvedValue(undefined);
+    const stop=startAdaptivePolling(task,{visibility,intervalMs:15000,idleIntervalMs:60000,immediate:true});
+    await vi.advanceTimersByTimeAsync(120000);
+    expect(task).toHaveBeenCalledTimes(9);
+    await vi.advanceTimersByTimeAsync(59000);
+    expect(task).toHaveBeenCalledTimes(9);
+    task.mockRejectedValueOnce({retryAfterMs:180000});
+    listeners.get('keydown')!();
+    listeners.get('pointerdown')!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(task).toHaveBeenCalledTimes(10);
+    listeners.get('wheel')!();
+    await vi.advanceTimersByTimeAsync(179999);
+    expect(task).toHaveBeenCalledTimes(10);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(task).toHaveBeenCalledTimes(11);
+    stop();
+    expect(listeners.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+});
 it('never turns an hourly interval into two-minute polling through its backoff cap', async () => {
     vi.useFakeTimers();
     const task = vi.fn().mockRejectedValueOnce(Error('temporarily unavailable')).mockResolvedValue(undefined);

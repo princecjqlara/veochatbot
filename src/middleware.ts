@@ -53,6 +53,13 @@ export async function middleware(request: NextRequest) {
     }
     if (path.startsWith('/api/cron/')) return rejectUnauthorizedCron(request) ?? NextResponse.next();
     if (process.env.VEO_WORKSPACE_ENABLED !== 'true') return NextResponse.next();
+    if (path === '/api/video/callback') {
+        // Only forward provider requests to the handler that authenticates the raw body.
+        const signed = request.method === 'POST' && process.env.VEO_LOCAL_TEST !== 'true' &&
+            /^\d{10}$/.test(request.headers.get('x-veo-timestamp') || '') &&
+            /^[a-f0-9]{64}$/i.test(request.headers.get('x-veo-signature') || '');
+        return signed ? NextResponse.next() : NextResponse.json({error:'Unauthorized'},{status:401});
+    }
     if (path === '/api/sales-form') return NextResponse.next(); // The route requires an expiring, contact-scoped capability.
     if (/^\/api\/chatbot-media\/[a-f0-9-]{36}$/i.test(path) && request.nextUrl.searchParams.has('token')) return NextResponse.next(); // Route verifies a short-lived, asset-bound signature.
     if (path.startsWith('/api/auth/') || ['/api/facebook/webhook', '/api/facebook/partner-webhook', '/api/telegram/webhook', '/api/workspace/handoff'].includes(path)) return NextResponse.next();

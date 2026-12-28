@@ -27,7 +27,7 @@ try {
         assert(identity.upkeep&&!identity.others);
         const token=process.env.CRON_SECRET;
         assert(token?.length>=20&&!/[\r\n]/.test(token));
-        const response=await fetch('https://veoworkspace.vercel.app/api/cron/database-health',{
+        const response=await fetch('https://veoworkspace2.vercel.app/api/cron/database-health',{
             headers:{authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(20000)});
         assert(response.ok);
         const health=await response.json();

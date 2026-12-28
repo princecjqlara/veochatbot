@@ -1,7 +1,8 @@
 'use client';
+import VeoVideoDraft,{type VideoChoice} from './VeoVideoDraft';
 import DirectImage from 'next/image';
 import VeoDealIncentive from './VeoDealIncentive';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useMemo, useEffect, useRef, useState, type FormEvent } from 'react';
 import { assertDoneSettlement, dealAmounts } from '@/lib/veo-deal-amounts';
 import { startAdaptivePolling } from '@/lib/adaptive-polling';
 import { requestDeadline } from '@/lib/request-deadline';
@@ -23,6 +24,7 @@ function deliveryNotice(dispatch:any,review?:any){
  return null;
 }
 export default function VeoDealEvidenceInbox({scope,accounts,compact=false,initialService=false,initialContactId='',initialKind='closed'}:Props){
+ const [videoChoice,setVideoChoice]=useState<VideoChoice>();
  const [profileRetry,setProfileRetry]=useState(0),[profileError,setProfileError]=useState('');
  const [assignmentOpen,setAssignmentOpen]=useState(false);
  const [creating,setCreating]=useState(initialService);
@@ -39,9 +41,12 @@ export default function VeoDealEvidenceInbox({scope,accounts,compact=false,initi
  const canAutoApprove=scope.supervisor_submissions_enabled&&['owner','team_leader','manager'].includes(scope.role);
  const directSubmission=canAutoApprove&&autoApprove;
  const profile=loadedProfile?.contact?.id===client&&loadedProfile?.seller_id===seller?loadedProfile:null;
- const orders=(profile?.orders||[]).filter((o:any)=>o.seller_id===seller&&!o.done_at),selected=orders.find((o:any)=>o.id===orderId),cd=(profile?.closed_deals||[]).find((d:any)=>d.seller_id===seller&&d.order_id===orderId);
+ const orders=useMemo(()=>(profile?.orders||[]).filter((o:any)=>o.seller_id===seller&&!o.done_at),[profile,seller]),selected=orders.find((o:any)=>o.id===orderId),cd=(profile?.closed_deals||[]).find((d:any)=>d.seller_id===seller&&d.order_id===orderId);
  const term:ServiceTerm|undefined=profile?.service_terms?.find((t:ServiceTerm)=>t.order_id===orderId);
  const context=[client,seller,kind,orderId,creating].join(':');
+ const video=kind==='closed'&&profile?.video&&!creating&&!savedService;
+ const videoKey=context+':'+version;
+ const videoBlocked=video&&(!videoChoice?.ready||videoChoice.key!==videoKey);
  useEffect(()=>{setSavedService(false);},[client,seller,version]);
  function savedOrder(order:any,intent:'later'|'closed'|'done'){
   setCreating(false);setSavedService(intent==='later');setOrderId(order.id);
@@ -72,14 +77,20 @@ export default function VeoDealEvidenceInbox({scope,accounts,compact=false,initi
   void load();return()=>{c.abort();if(timer)clearTimeout(timer);};
  },[client,seller,version,profileRetry,compact]);
  useEffect(()=>{const c=new AbortController();json('/api/workspace/deal-reviews?'+new URLSearchParams({status,offset:String(offset)}),{signal:c.signal}).then(setInbox).catch(e=>{if(!c.signal.aborted)setMessage(e.message);});return()=>c.abort();},[status,offset,version]);
- function chooseOrder(id:string){setOrderId(id);setTip('0');const o=orders.find((x:any)=>x.id===id),d=(profile?.closed_deals||[]).find((x:any)=>x.order_id===id&&x.seller_id===seller);if(o){setPrice((Number(o.total_minor)/100).toFixed(2));setCurrency(o.currency);setClosed(d?(Number(d.amount_minor)/100).toFixed(2):'');setDone((Math.max(0,Number(o.total_minor)-Number(o.paid_minor||0)-(d&&!d.verified_payment_id&&!Number(o.paid_minor)?Number(d.amount_minor):0))/100).toFixed(2));}else{setPrice('');setClosed('');setDone('');setCurrency('PHP');}}
+ const chooseOrder=useCallback((id:string)=>{setOrderId(id);setTip('0');const o=orders.find((x:any)=>x.id===id),d=(profile?.closed_deals||[]).find((x:any)=>x.order_id===id&&x.seller_id===seller);if(o){setPrice((Number(o.total_minor)/100).toFixed(2));setCurrency(o.currency);setClosed(d?(Number(d.amount_minor)/100).toFixed(2):'');setDone((Math.max(0,Number(o.total_minor)-Number(o.paid_minor||0)-(d&&!d.verified_payment_id&&!Number(o.paid_minor)?Number(d.amount_minor):0))/100).toFixed(2));}else{setPrice('');setClosed('');setDone('');setCurrency('PHP');}},[orders,profile,seller]);
+ const linked=useRef(false);
+ useEffect(()=>{
+  if(linked.current||!profile||kind!=='done'||!initialContactId||client!==initialContactId||typeof window==='undefined')return;
+  const id=new URLSearchParams(window.location.search).get('video_order');
+  if(id&&orders.some((o:any)=>o.id===id)){linked.current=true;chooseOrder(id);}
+ },[profile,kind,client,initialContactId,orders,chooseOrder]);
  function changePrice(value:string){setPrice(value);if(kind==='done'&&!orderId&&(!done||done===price))setDone(value);}
- async function submit(e:FormEvent<HTMLFormElement>){e.preventDefault();if(creating||savedService||(orderId&&!selected)||!profile?.contact||loading||snapshot.current!==context)return;setBusy(true);setMessage('');const form=e.currentTarget;
+ async function submit(e:FormEvent<HTMLFormElement>){e.preventDefault();if(videoBlocked||creating||savedService||(orderId&&!selected)||!profile?.contact||loading||snapshot.current!==context)return;setBusy(true);setMessage('');const form=e.currentTarget;
   try{
    const amounts=dealAmounts({receipt_kind:kind,total_price:price,closed_amount:closed,done_amount:done,tip,currency,order_id:orderId,closed_deal_id:cd?.id});
    if(kind==='done'&&selected){const earlier=Number(selected.paid_minor||0)+(cd&&!cd.verified_payment_id&&!Number(selected.paid_minor)?Number(cd.amount_minor):0);assertDoneSettlement(amounts.total_price_minor,amounts.received_now_minor,earlier,currency);}
    const photoIds:string[]=[];for(const slot of ['stage','payment','order']){const file=files[slot];if(!file)throw Error('Choose all three evidence photos');if(file.size>3*1024*1024)throw Error('Each photo must be 3 MB or smaller');if(uploads.current[slot]?.file===file){photoIds.push(uploads.current[slot].id);continue;}const body=new FormData();for(const [k,v]of Object.entries({contact_id:client,seller_id:seller,request_id:request.current,receipt_kind:kind,slot}))body.set(k,v);body.set('photo',file);const b=await json('/api/workspace/deal-reviews/upload',{method:'POST',body});uploads.current[slot]={file,id:b.photo.id};photoIds.push(b.photo.id);}
-   const payload={action:'submit',auto_approve:!!directSubmission,request_id:request.current,contact_id:client,seller_id:seller,receipt_kind:kind,photo_ids:photoIds,total_price:price,closed_amount:closed,done_amount:done,tip,currency,occurred_at:new Date(at+'+08:00').toISOString(),order_id:orderId||null,closed_deal_id:kind==='done'?cd?.id||null:null,existing_closed_payment_id:existingPayment||null,description:String(new FormData(form).get('description')||''),notes:String(new FormData(form).get('notes')||'')};
+   const payload={action:'submit',...(video?{video_project_id:videoChoice?.project,video_revision:videoChoice?.revision,independent_sale:videoChoice?.separate}:{}),auto_approve:!!directSubmission,request_id:request.current,contact_id:client,seller_id:seller,receipt_kind:kind,photo_ids:photoIds,total_price:price,closed_amount:closed,done_amount:done,tip,currency,occurred_at:new Date(at+'+08:00').toISOString(),order_id:orderId||null,closed_deal_id:kind==='done'?cd?.id||null:null,existing_closed_payment_id:existingPayment||null,description:String(new FormData(form).get('description')||''),notes:String(new FormData(form).get('notes')||'')};
    if(lockedPayload.current&&JSON.stringify(lockedPayload.current)!==JSON.stringify(payload))throw Error('The earlier save is unconfirmed. Refresh reviews to check it before changing the submission.');lockedPayload.current=payload;
    const b=await json('/api/workspace/deal-reviews',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});setMessage(deliveryNotice(b.delivery_dispatch,b.review)||(b.review.duplicate?'This submission is already recorded.':b.review.status==='approved'?(b.review.delivery_status==='waiting_for_telegram_setup'?'Receipt recorded without review. Telegram delivery is waiting for account/group setup.':'Receipt recorded. Telegram delivery is queued automatically; no review is required.'):'Submitted for supervisor review. It will be sent to Telegram after approval.'));request.current=crypto.randomUUID();uploads.current={};lockedPayload.current=null;setFiles({});form.reset();setVersion(v=>v+1);
   }catch(e:any){if(e.status&&e.status<500)lockedPayload.current=null;setMessage(e.message);}finally{setBusy(false);}
@@ -119,9 +130,10 @@ export default function VeoDealEvidenceInbox({scope,accounts,compact=false,initi
    {kind==='done'&&<p className="text-xs text-slate-600">Enter only the payment received now, excluding the earlier down payment and the tip. Tips are recorded separately and excluded from commission calculations.</p>}
    {kind==='done'&&cd&&!cd.verified_payment_id&&Number(selected?.paid_minor)>0&&<label className="block text-sm">Saved payment covering the earlier Close Deal<select required className={field} value={existingPayment} onChange={e=>setExistingPayment(e.target.value)}><option value="">Select the payment to avoid counting it twice</option>{(profile.payments||[]).filter((p:any)=>p.order_id===orderId&&p.kind!=='refund'&&Number(p.amount_minor)>=Number(cd.amount_minor)).map((p:any)=><option key={p.id} value={p.id}>{money(p.amount_minor,currency)} · {p.reference||p.id}</option>)}</select></label>}
    <div className="grid gap-3 sm:grid-cols-2"><label className="text-sm">Payment date and time (Philippines)<input required type="datetime-local" className={field} value={at} onChange={e=>setAt(e.target.value)}/></label><label className="text-sm">Deal description<input name="description" maxLength={500} required className={field} key={selected?.id||"new"} defaultValue={selected?.description||"Video deal"}/></label><label className="text-sm sm:col-span-2">Notes<textarea name="notes" maxLength={2000} className={field}/></label></div>
+   {video&&<VeoVideoDraft key={videoKey} choiceKey={videoKey} contact={client} page={profile.contact.page_id} seller={seller} onChoice={setVideoChoice}/>}
    <div className="grid gap-3 md:grid-cols-3">{[['stage',kind==='closed'?'Lead stage set to Qualified':'Lead stage set to Converted'],['payment','Payment receipt'],['order',kind==='closed'?'Order created':'Order marked as paid']].map(([slot,label])=><label key={slot} className="rounded-lg border border-dashed p-3 text-sm">{label}<input key={context+':'+request.current+':'+slot} className="mt-2 block w-full text-xs" type="file" required accept="image/jpeg,image/png,image/webp" onChange={e=>setFiles(f=>({...f,[slot]:e.target.files?.[0]!}))}/><span className="text-xs text-slate-500">JPG, PNG or WebP · up to 3 MB</span></label>)}</div>
    {canAutoApprove&&<label className="flex items-start gap-2 rounded-lg border bg-indigo-50 p-3 text-sm"><input type="checkbox" role="switch" aria-label="Auto-approve this submission" checked={autoApprove} onChange={e=>setAutoApprove(e.target.checked)}/><span>Auto-approve this submission & send to Telegram<span className="block text-xs text-slate-600">On: record this deal and queue its receipt and evidence for Telegram. Off: send to a different supervisor for review.</span></span></label>}
-   <button type="submit" className={button} disabled={busy||loading||!profile?.contact||!seller||!!orderId&&!selected}>{busy?'Saving evidence…':directSubmission?'Submit & send':'Submit for review'}</button>
+   <button type="submit" className={button} disabled={videoBlocked||busy||loading||!profile?.contact||!seller||!!orderId&&!selected}>{busy?'Saving evidence…':directSubmission?'Submit & send':'Submit for review'}</button>
    </>}
   </fieldset></form>}
   <section className="space-y-3"><div className="flex items-center justify-between gap-3"><h3 className="font-semibold">Review inbox</h3><select aria-label="Filter review status" className="rounded-lg border p-2 text-sm" value={status} onChange={e=>{setStatus(e.target.value);setOffset(0);}}>{['all','pending','approved','rejected'].map(s=><option key={s} value={s}>{s}</option>)}</select><button type="button" className="text-sm underline" onClick={()=>setVersion(v=>v+1)}>Refresh</button></div>

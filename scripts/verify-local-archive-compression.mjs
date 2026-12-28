@@ -65,7 +65,7 @@ try{
     const token=await encode({secret:env.NEXTAUTH_SECRET,maxAge:180,token:{id:owner.user_id}});
     const expected=JSON.parse(canary.line),query=new URLSearchParams({page_id:canary.manifest.page_id,event_key:expected.event_key});
     report.vercel_requests++;
-    const response=await fetch('https://veoworkspace.vercel.app/api/workspace/event-archives?'+query,
+    const response=await fetch('https://veoworkspace2.vercel.app/api/workspace/event-archives?'+query,
         {headers:{Cookie:'__Secure-next-auth.session-token='+token+'; next-auth.session-token='+token},redirect:'manual',signal:AbortSignal.timeout(20000)});
     report.deployed_reader_status=response.status;report.vercel_error=response.headers.get('x-vercel-error');
     report.hosted_check_blocked=response.status===402&&report.vercel_error==='DEPLOYMENT_DISABLED';

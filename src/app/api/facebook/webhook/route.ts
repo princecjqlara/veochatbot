@@ -1,3 +1,5 @@
+import { beginStudioReview, currentReview, studioTurn, type StudioTurn } from '@/lib/studio-review';
+import { handleVideoReply, productionEnabled, productionPages } from '@/lib/video-project';
 import { NextRequest, NextResponse } from 'next/server';
 import { getChatbotSalesStopReason } from '@/lib/chatbot-sales-stop';
 import { receiveWorkspaceEvents } from '@/lib/veo-events';
@@ -53,7 +55,7 @@ import {
 } from '@/lib/contact-pipeline';
 import { composeContactName, hasUsableContactName, normalizeContactName, pickPreferredContactName } from '../../../../lib/contact-names';
 import { classifyMessengerSystemMessage, findLatestMessengerLeadStageEvent, findLatestMessengerSystemSignal, getMessengerHandoffMetadata, isMessengerAutomaticNotice, loadMessengerHistoryForStopCheck } from '@/lib/messaging-auto-tag';
-import { evaluateCommercialVideoIntake, isCommercialVideoIntake } from '@/lib/chatbot-policy';
+import { evaluateCommercialVideoIntake, isCommercialVideoIntake, resolveCommercialVideoRequest } from '@/lib/chatbot-policy';
 import { captureCommercialVideoFormProgress } from '@/lib/chatbot-form-progress';
 import { usesSalesAssistant, salesSettings, normalizeSalesDetails, mergeSalesChatDetails, salesAssumptions, type SalesProgress } from '@/lib/chatbot-sales-assistant';
 import { mergeSalesRecord, salesFormUrl } from '@/lib/chatbot-sales-store';
@@ -560,6 +562,9 @@ export async function POST(request: NextRequest) {
                                         stopOnOptOut: true, stopOnRefusal: !superseded
                                     });
                                     if (stop) {
+                                        if (process.env.VEO_PRODUCTION_PAGE_IDS?.trim()) {
+                                            await handleVideoReply(supabase,page.id,historical.id,text,event.message?.mid || '',interactionAt,true);
+                                        }
                                         const state = await getChatbotContactState(supabase, page.id, historical.id);
                                         if (state?.messenger_history_reset_at && Date.parse(state.messenger_history_reset_at) > interactionTime.getTime()) continue;
                                         if (state?.status !== 'stopped') {
@@ -749,6 +754,10 @@ export async function POST(request: NextRequest) {
                                 ? event.postback.title.trim()
                                 : typeof event.postback?.payload === 'string' ? event.postback.payload.trim() : '');
                         const inboundImageUrls = getInboundMessengerImageUrls(event.message);
+                        // Order production has a separate lifecycle. Never reopen sales automation after purchase.
+                        const productionReply = !!contact && eventType === 'message' && !isStandbyEvent && rawTimestamp != null &&
+                            await handleVideoReply(supabase, page.id, contact.id, event.message?.text || '',
+                                event.message?.mid || '', interactionAt, !!event.message?.attachments?.length);
 
                         const inboundChatbotConfig = (eventType === 'message' || eventType === 'postback') &&
                             (inboundMessageText || inboundImageUrls.length > 0) &&
@@ -936,7 +945,7 @@ export async function POST(request: NextRequest) {
                                         (contact as { pipeline_stage?: unknown }).pipeline_stage,
                                         (contact as { pipeline_stage_source?: unknown }).pipeline_stage_source
                                     );
-                                    const workflowResult = pipelineClosed
+                                    const workflowResult = pipelineClosed || productionReply
                                         ? { scheduled: 0, continued: 0, reset: 0, stopped: 0, errors: 0 }
                                         : await handleFollowUpWorkflowContactReply({
                                         supabase,
@@ -992,7 +1001,7 @@ export async function POST(request: NextRequest) {
                                 (inboundMessageText || inboundImageUrls.length > 0) &&
                                 inboundMessageId &&
                                 !isStandbyEvent &&
-                                !welcomeMessageSent
+                                !welcomeMessageSent && !productionReply
                             ) {
                                 const chatbotConfig = await loadChatbotConfig();
 
@@ -1158,7 +1167,7 @@ export async function POST(request: NextRequest) {
                                         }
                                     }
 
-                                    if (usesSalesAssistant(chatbotConfig) && inboundMessageText) {
+                                    if (usesSalesAssistant(chatbotConfig) && inboundMessageText && !currentReview(chatbotState)) {
                                         const settings = salesSettings(chatbotConfig.sales_assistant_settings);
                                         const base = chatbotState?.collected_details || {};
                                         const details = mergeSalesChatDetails(base, {}, [inboundMessageText], inboundMessageText, settings, chatbotState?.sales_progress?.last_question);
@@ -1242,7 +1251,7 @@ export async function POST(request: NextRequest) {
                                         let pricingMessage: string | null = null;
                                         let pricingSendStarted = false;
                                         try {
-                                            if (isCommercialVideoIntake(chatbotConfig) && !usesSalesAssistant(chatbotConfig)) {
+                                            if (isCommercialVideoIntake(chatbotConfig) && !usesSalesAssistant(chatbotConfig) && !currentReview(chatbotState)) {
                                                 chatbotState = await captureCommercialVideoFormProgress(supabase, {
                                                     pageId: page.id, contactId: contact.id, existingState: chatbotState,
                                                     guidedSales: chatbotConfig.guided_sales_enabled, salesFormFields: chatbotConfig.sales_form_fields,
@@ -1265,81 +1274,118 @@ export async function POST(request: NextRequest) {
                                             let generatedDriveFileDocumentIds: string[] = [];
                                             let generatedLinkDocumentId: string | undefined;
                                             let salesProgress: SalesProgress | undefined;
+                                            const previousReview = currentReview(chatbotState);
+                                            const enabled = await productionEnabled(supabase,page.id);
+                                            let studio: StudioTurn | undefined;
+                                            // A completed customer form can go straight to the configured
+                                            // provider, even if the conversational model is unavailable.
+                                            if (!previousReview && enabled && productionPages().includes(page.id)) {
+                                                const intent = resolveCommercialVideoRequest({history:chatbotConversationHistory,
+                                                    pageId,inboundMessage:inboundMessageText,hasClearRequest,requestType,requestEvidence});
+                                                studio = beginStudioReview(page.id,chatbotConfig,collectedDetails,intent.has_clear_request,
+                                                    replyAutomationEpoch,interactionAt);
+                                                if (studio) {
+                                                    hasClearRequest = true;
+                                                    requestType = intent.request_type;
+                                                    requestEvidence = intent.request_evidence;
+                                                }
+                                            }
                                             try {
-                                                let chatbotInboundMessage = inboundMessageText;
-                                                if (inboundImageUrls.length > 0) {
-                                                    try {
-                                                        const visualSummary = await analyzeInboundCustomerImages({
-                                                            imageUrls: inboundImageUrls,
-                                                            caption: inboundMessageText
-                                                        });
-                                                        chatbotInboundMessage = [
-                                                            inboundMessageText
-                                                                ? `Customer message: ${inboundMessageText}`
-                                                                : 'The customer sent one or more photos without a text caption.',
-                                                            `Visual analysis of the customer photos: ${visualSummary}`
-                                                        ].join('\n\n');
-                                                    } catch (photoAnalysisError) {
-                                                        logWarn('Could not analyze inbound customer photos; replying with safe image context', {
-                                                            pageId,
-                                                            senderId,
-                                                            imageCount: inboundImageUrls.length,
-                                                            error: (photoAnalysisError as Error).message
-                                                        });
-                                                        chatbotInboundMessage = [
-                                                            inboundMessageText ? `Customer message: ${inboundMessageText}` : '',
-                                                            'The customer sent one or more photos, but the visual content could not be read reliably. Do not claim to have seen their contents. Acknowledge the photos and ask one concise clarifying question.'
-                                                        ].filter(Boolean).join('\n\n');
+                                                if (previousReview && !enabled) {
+                                                    studio = {review:previousReview,reply:''};
+                                                } else if (previousReview) {
+                                                    studio = studioTurn(previousReview, event.message?.text || '', inboundMessageId, interactionAt,
+                                                        !!event.message?.attachments?.length || eventType !== 'message' || rawTimestamp == null);
+                                                } else if (!studio) {
+                                                    let chatbotInboundMessage = inboundMessageText;
+                                                    if (inboundImageUrls.length > 0) {
+                                                        try {
+                                                            const visualSummary = await analyzeInboundCustomerImages({
+                                                                imageUrls: inboundImageUrls,
+                                                                caption: inboundMessageText
+                                                            });
+                                                            chatbotInboundMessage = [
+                                                                inboundMessageText
+                                                                    ? `Customer message: ${inboundMessageText}`
+                                                                    : 'The customer sent one or more photos without a text caption.',
+                                                                `Visual analysis of the customer photos: ${visualSummary}`
+                                                            ].join('\n\n');
+                                                        } catch (photoAnalysisError) {
+                                                            logWarn('Could not analyze inbound customer photos; replying with safe image context', {
+                                                                pageId,
+                                                                senderId,
+                                                                imageCount: inboundImageUrls.length,
+                                                                error: (photoAnalysisError as Error).message
+                                                            });
+                                                            chatbotInboundMessage = [
+                                                                inboundMessageText ? `Customer message: ${inboundMessageText}` : '',
+                                                                'The customer sent one or more photos, but the visual content could not be read reliably. Do not claim to have seen their contents. Acknowledge the photos and ask one concise clarifying question.'
+                                                            ].filter(Boolean).join('\n\n');
+                                                        }
+                                                    }
+                                                    const generated = await generateChatbotResponse({
+                                                        salesProgress: chatbotState?.sales_progress, formUrl: salesFormUrl(page.id, contact.id),
+                                                        pricingCatalog: await getContactPricingCatalog(supabase, page.id, contact.id),
+                                                        config: chatbotConfig,
+                                                        contactName: (contact as { name?: string | null }).name,
+                                                        pageName: page.name,
+                                                        pageId,
+                                                        inboundMessage: chatbotInboundMessage,
+                                                        history: chatbotConversationHistory,
+                                                        collectedDetails,
+                                                        detailTargetCount: chatbotState?.detail_collection_target,
+                                                        hasClearRequest,
+                                                        requestType,
+                                                        requestEvidence
+                                                    });
+                                                    replyMessages = generated.messages;
+                                                    salesProgress = generated.sales_progress;
+                                                    collectedDetails = generated.collected_details;
+                                                    missingDetails = generated.missing_details;
+                                                    detailsComplete = generated.details_complete;
+                                                    hasClearRequest = generated.has_clear_request ?? hasClearRequest;
+                                                    if (generated.has_clear_request !== undefined) {
+                                                        requestType = generated.request_type;
+                                                        requestEvidence = generated.request_evidence;
+                                                    }
+                                                    generatedMediaDocumentIds = generated.media_document_ids?.length
+                                                        ? generated.media_document_ids
+                                                        : generated.media_document_id
+                                                            ? [generated.media_document_id]
+                                                            : [];
+                                                    generatedDriveFileDocumentIds = generated.drive_file_document_ids || [];
+                                                    generatedLinkDocumentId = generated.link_document_id;
+                                                    if (
+                                                        generated.detected_stop_reason === 'opt_out' &&
+                                                        chatbotConfig.stop_on_opt_out
+                                                    ) {
+                                                        generatedStopReason = 'opt_out';
+                                                    } else if (
+                                                        generated.detected_stop_reason === 'refusal' &&
+                                                        chatbotConfig.stop_on_refusal
+                                                    ) {
+                                                        generatedStopReason = 'refusal';
+                                                    } else if (
+                                                        isCommercialVideoIntake(chatbotConfig)
+                                                            ? !evaluateCommercialVideoIntake(collectedDetails, hasClearRequest).needsContinuation
+                                                            : generated.details_complete && chatbotConfig.stop_when_details_collected
+                                                    ) {
+                                                        generatedStopReason = 'details_collected';
+                                                    }
+                                                    if (enabled && (!generatedStopReason || generatedStopReason === 'details_collected')) {
+                                                        studio = beginStudioReview(page.id, chatbotConfig, collectedDetails, hasClearRequest,
+                                                            replyAutomationEpoch, interactionAt);
                                                     }
                                                 }
-                                                const generated = await generateChatbotResponse({
-                                                    salesProgress: chatbotState?.sales_progress, formUrl: salesFormUrl(page.id, contact.id),
-                                                    pricingCatalog: await getContactPricingCatalog(supabase, page.id, contact.id),
-                                                    config: chatbotConfig,
-                                                    contactName: (contact as { name?: string | null }).name,
-                                                    pageName: page.name,
-                                                    pageId,
-                                                    inboundMessage: chatbotInboundMessage,
-                                                    history: chatbotConversationHistory,
-                                                    collectedDetails,
-                                                    detailTargetCount: chatbotState?.detail_collection_target,
-                                                    hasClearRequest,
-                                                    requestType,
-                                                    requestEvidence
-                                                });
-                                                replyMessages = generated.messages;
-                                                salesProgress = generated.sales_progress;
-                                                collectedDetails = generated.collected_details;
-                                                missingDetails = generated.missing_details;
-                                                detailsComplete = generated.details_complete;
-                                                hasClearRequest = generated.has_clear_request ?? hasClearRequest;
-                                                if (generated.has_clear_request !== undefined) {
-                                                    requestType = generated.request_type;
-                                                    requestEvidence = generated.request_evidence;
-                                                }
-                                                generatedMediaDocumentIds = generated.media_document_ids?.length
-                                                    ? generated.media_document_ids
-                                                    : generated.media_document_id
-                                                        ? [generated.media_document_id]
-                                                        : [];
-                                                generatedDriveFileDocumentIds = generated.drive_file_document_ids || [];
-                                                generatedLinkDocumentId = generated.link_document_id;
-                                                if (
-                                                    generated.detected_stop_reason === 'opt_out' &&
-                                                    chatbotConfig.stop_on_opt_out
-                                                ) {
-                                                    generatedStopReason = 'opt_out';
-                                                } else if (
-                                                    generated.detected_stop_reason === 'refusal' &&
-                                                    chatbotConfig.stop_on_refusal
-                                                ) {
-                                                    generatedStopReason = 'refusal';
-                                                } else if (
-                                                    isCommercialVideoIntake(chatbotConfig)
-                                                        ? !evaluateCommercialVideoIntake(collectedDetails, hasClearRequest).needsContinuation
-                                                        : generated.details_complete && chatbotConfig.stop_when_details_collected
-                                                ) {
-                                                    generatedStopReason = 'details_collected';
+                                                if (studio) {
+                                                    if (studio.answers) collectedDetails = {...collectedDetails,...studio.answers};
+                                                    replyMessages = studio.reply ? [studio.reply] : [];
+                                                    generatedStopReason = studio.review.phase === 'approved' ? 'details_collected' : null;
+                                                    detailsComplete = !!generatedStopReason;
+                                                    generatedMediaDocumentIds = [];
+                                                    generatedDriveFileDocumentIds = [];
+                                                    generatedLinkDocumentId = undefined;
+                                                    salesProgress = undefined;
                                                 }
                                             } catch (generationError) {
                                                 logWarn('AI reply generation failed; retaining inquiry for retry', {
@@ -1354,7 +1400,7 @@ export async function POST(request: NextRequest) {
                                                 replyMessages = [];
                                             }
 
-                                            if (replyMessages.length === 0 && !generatedStopReason) {
+                                            if (!studio && replyMessages.length === 0 && !generatedStopReason) {
                                                 throw new Error('Chatbot generated no reply; inquiry retained for retry');
                                             }
 
@@ -1362,7 +1408,7 @@ export async function POST(request: NextRequest) {
                                             const quote = getPricingQuoteContext({ config: chatbotConfig, pageId,
                                                 history: chatbotConversationHistory, inboundMessage: inboundMessageText,
                                                 collectedDetails, hasClearRequest });
-                                            if (!generatedStopReason && quote.eligible &&
+                                            if (!studio && !generatedStopReason && quote.eligible &&
                                                 (!commercialPricing || replyMessages.some(text => /PRICING PARA SA /i.test(text)))) {
                                                 pricingOffer = await reservePricingOffer(supabase, { pageId: page.id, contactId: contact.id,
                                                     sourceKey: 'reply:' + inboundMessageId, followUp: false,
@@ -1375,7 +1421,7 @@ export async function POST(request: NextRequest) {
                                                 }
                                             }
 
-                                            if (usesSalesAssistant(chatbotConfig)) {
+                                            if (!previousReview && usesSalesAssistant(chatbotConfig)) {
                                                 const synced = await mergeSalesRecord(supabase, { pageId: page.id, contactId: contact.id,
                                                     details: collectedDetails, base: chatbotState?.collected_details || {}, source: 'chat',
                                                     eventKey: 'extract:' + inboundMessageId, observedAt: interactionAt });
@@ -1399,11 +1445,16 @@ export async function POST(request: NextRequest) {
                                             if (freshContactResult.data.chatbot_enabled === false || (freshState?.automation_epoch || 0) !== replyAutomationEpoch || freshPipelineStop || (freshStateStop && freshStateStop !== 'window_expired')) {
                                                 throw new ChatbotDeliveryStoppedError('Chatbot stopped during reply generation; automatic reply cancelled');
                                             }
+                                            if (JSON.stringify(currentReview(freshState)) !== JSON.stringify(previousReview)) {
+                                                throw new Error('Script version changed during reply');
+                                            }
                                             chatbotState = freshState || chatbotState;
                                             // Retain answers even if Meta subsequently rejects delivery.
                                             await saveChatbotContactState(supabase, {
                                                 pageId: page.id, contactId: contact.id, existingState: chatbotState,
                                                 collectedDetails, missingDetails, inboundAt: interactionAt,
+                                                studioReview: studio && studio.review.phase !== 'approved' && studio.review !== previousReview
+                                                    ? studio.review : undefined,
                                                 // Persist answers before delivery; apply this response's
                                                 // completion stop only after its final message is sent.
                                                 stopReason: generatedStopReason === 'details_collected' ? null : generatedStopReason,
@@ -1458,7 +1509,7 @@ export async function POST(request: NextRequest) {
                                                 replyMessages.length > 1 && /\?\s*$/.test(replyMessages[replyMessages.length - 1]);
                                             const sendReplyPart = async (messageIndex: number) => {
                                                 const replyText = replyMessages[messageIndex];
-                                                const controls = isCommercialVideoIntake(chatbotConfig)
+                                                const controls = !studio && isCommercialVideoIntake(chatbotConfig)
                                                     ? getCommercialVideoMessageControls(replyMessages).find(item => item.message_index === messageIndex) : undefined;
                                                 await checkDelivery();
                                                 if (pricingOffer && replyText === pricingMessage) {
@@ -1608,10 +1659,15 @@ export async function POST(request: NextRequest) {
                                                     progress: { ...salesProgress, ...(sentMedia ? { samples_sent: [...generatedMediaDocumentIds, ...generatedDriveFileDocumentIds] } : {}) } });
                                             }
                                             const latestDeliveryState = await getChatbotContactState(supabase, page.id, contact.id);
+                                            const approving = studio?.review.phase === 'approved';
+                                            if (approving && JSON.stringify(currentReview(latestDeliveryState)) !== JSON.stringify(previousReview)) {
+                                                throw new Error('Script changed before approval');
+                                            }
                                             await saveChatbotContactState(supabase, {
                                                 pageId: page.id,
                                                 contactId: contact.id,
                                                 existingState: latestDeliveryState || chatbotState,
+                                                studioReview: approving && latestDeliveryState?.status === 'active' ? studio?.review : undefined,
                                                 collectedDetails: usesSalesAssistant(chatbotConfig) ? latestDeliveryState?.collected_details || collectedDetails : collectedDetails,
                                                 missingDetails,
                                                 inboundAt: interactionAt,
@@ -1648,7 +1704,7 @@ export async function POST(request: NextRequest) {
                                             }
 
                                             if (
-                                                !generatedStopReason &&
+                                                !studio && !generatedStopReason &&
                                                 latestDeliveryState?.status !== 'stopped' &&
                                                 !isPipelineClosedForAutomation(chatbotPipelineStage, 'chatbot', chatbotConfig) &&
                                                 (replyMessages.length > 0 || sentMedia)

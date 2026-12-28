@@ -37,7 +37,7 @@ function Turnaround({ title, data, description }: { title: string; data: any; de
     return <section className="rounded-lg border p-4 space-y-2" aria-label={title}>
         <h5 className="font-semibold">{title}</h5><p className="text-xs text-slate-600">{description}</p>
         <p className="text-sm">Average <strong>{hours(data?.mean_hours)}</strong> · Median {hours(data?.median_hours)} · {data?.count || 0} recorded completions</p>
-        {(['fastest', 'slowest'] as const).map(key => <p className="text-sm" key={key}><span className="capitalize">{key}</span>: <strong>{hours(data?.[key]?.hours)}</strong>{data?.[key] && <> · <Link className="underline" href={`/dashboard/contacts/${data[key].contact_id}?pageId=${data[key].page_id}`}>{data[key].contact_name || 'Open client'}</Link> · {data[key].page_name}</>}</p>)}
+        {(['fastest', 'slowest'] as const).map(key => <p className="text-sm" key={key}><span className="capitalize">{key}</span>: <strong>{hours(data?.[key]?.hours)}</strong>{data?.[key] && <> · <Link prefetch={false} className="underline" href={`/dashboard/contacts/${data[key].contact_id}?pageId=${data[key].page_id}`}>{data[key].contact_name || 'Open client'}</Link> · {data[key].page_name}</>}</p>)}
         {!data?.count && <p className="text-xs text-slate-500">No matching recorded timestamps. No duration is inferred from chat or a payment screenshot.</p>}
     </section>;
 }

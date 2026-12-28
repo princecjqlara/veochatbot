@@ -57,7 +57,7 @@ BEGIN
             PERFORM veo_uptime.http_set_curlopt('CURLOPT_TIMEOUT_MS',
                 CASE WHEN route='database-health' THEN '18000' ELSE '49000' END);
             SELECT h.status, CASE WHEN h.status=200 THEN h.content::jsonb END INTO STRICT code,body
-            FROM veo_uptime.http(('GET','https://veoworkspace.vercel.app/api/cron/'||route,
+            FROM veo_uptime.http(('GET','https://veoworkspace2.vercel.app/api/cron/'||route,
                 ARRAY[veo_uptime.http_header('Authorization','Bearer '||bearer)],NULL,NULL)::veo_uptime.http_request) h;
             IF code=200 AND route='database-health' THEN
                 measured:=(body#>>'{growth,owner_checked_at}')::timestamptz;

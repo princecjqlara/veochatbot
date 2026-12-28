@@ -75,7 +75,7 @@ export default function VeoNewClients({ scope, pages, initialContactId = '', onO
         {(data?.items || []).map((c: any) => {
             const eligible = data.roster.filter((w: any) => w.ready && w.id !== c.owner_id && w.page_ids.includes(c.page_id));
             const detailCount = c.intake?.detail_count || 0, detailsReady = c.intake?.eligible === true;
-            return <article key={c.id} className="space-y-2 rounded border p-4"><div className="flex flex-wrap justify-between gap-2"><Link href={`/dashboard/contacts/${c.id}?pageId=${c.page_id}`} onClick={e => { if (onOpenClient) { e.preventDefault();onOpenClient(c.id); } }} className="font-semibold underline">{c.name || 'Unknown client'}</Link><span className="text-xs">{c.page_name} · Lead: {c.pipeline_stage?.replaceAll('_', ' ') || 'Unknown'}</span></div>
+            return <article key={c.id} className="space-y-2 rounded border p-4"><div className="flex flex-wrap justify-between gap-2"><Link prefetch={false} href={`/dashboard/contacts/${c.id}?pageId=${c.page_id}`} onClick={e => { if (onOpenClient) { e.preventDefault();onOpenClient(c.id); } }} className="font-semibold underline">{c.name || 'Unknown client'}</Link><span className="text-xs">{c.page_name} · Lead: {c.pipeline_stage?.replaceAll('_', ' ') || 'Unknown'}</span></div>
                 <p className="text-sm">Assigned to: {c.owner_name || 'Unassigned'}</p>
                 {canAssignManually && <button type="button" className="text-sm underline" onClick={() => setManualContact(c.id)}>Correct assignment</button>}
                 <button className="text-sm underline" onClick={() => void showSource(c.id)}>{sourceContact === c.id ? 'Hide source status' : 'Source status & order'}</button>

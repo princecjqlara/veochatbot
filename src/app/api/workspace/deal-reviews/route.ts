@@ -65,7 +65,12 @@ export async function POST(request: NextRequest) {
             return reply({ review, deletion_dispatch: review.delivery_submission ? await queueReceiptDeletions(db, review.delivery_submission) : { queued: 0, retry: false } });
         }
         if (body.action === 'submit') {
-            const data = dealSubmission(body);
+            const data:Record<string,unknown> = dealSubmission(body);
+            if(body.video_project_id!=null){
+                if(!uuid(body.video_project_id)||!Number.isSafeInteger(body.video_revision)||body.receipt_kind!=='closed')return reply({error:'Check the linked video draft.'},400);
+                data.video_project_id=body.video_project_id;
+                data.video_revision=body.video_revision;
+            }else if(body.independent_sale===true)data.independent_sale=true;
             const review = dealChecked(await db.rpc('veo_submit_deal_review', { p_actor: scope.user_id, p_data: data, p_photos: body.photo_ids }));
             return reply({ review, delivery_dispatch: await queueReviewedDelivery(db, review) }, 202);
         }

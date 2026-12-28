@@ -141,7 +141,7 @@ if(mode==='validate-local'){
     .find(r=>r.passed&&r.project===project&&Date.now()-Date.parse(r.finished_at)<86400000);
    assert(live,'A recent successful PostgreSQL 17/private-Storage pilot is required');
    for(const route of ['/api/cron/event-archives','/api/workspace/event-archives']){
-    const response=await fetch('https://veoworkspace.vercel.app'+route,{signal:AbortSignal.timeout(10000),redirect:'manual'});
+    const response=await fetch('https://veoworkspace2.vercel.app'+route,{signal:AbortSignal.timeout(10000),redirect:'manual'});
     await response.text();assert.equal(response.status,401,'Deploy the authenticated archive routes before enabling movement');
    }
    await buckets();report.restore_probe_sha256=await restoreProbe();await capacity();

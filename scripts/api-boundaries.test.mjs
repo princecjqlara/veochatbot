@@ -18,6 +18,20 @@ it('keeps device transfers out of the workspace while retaining server history r
     expect(modules['../src/app/api/workspace/event-archives/route.ts']).toBeTypeOf('function');
 });
 
+it('only forwards video callbacks with signature headers to the body verifier',async()=>{
+    vi.stubEnv('VEO_WORKSPACE_ENABLED','true');
+    vi.stubEnv('VEO_DATABASE_RECOVERY_MODE','false');
+    vi.stubEnv('VEO_LOCAL_TEST','false');
+    const url='https://veo.test/api/video/callback';
+    const headers={'x-veo-timestamp':'1700000000','x-veo-signature':'a'.repeat(64)};
+    expect((await middleware(new NextRequest(url,{method:'POST'}))).status).toBe(401);
+    const signed=new NextRequest(url,{method:'POST',headers,body:'{}'});
+    expect((await middleware(signed)).headers.get('x-middleware-next')).toBe('1');
+    expect(signed.bodyUsed).toBe(false);
+    const {POST}=await modules['../src/app/api/video/callback/route.ts']();
+    expect((await POST(signed)).status).toBe(401);
+});
+
 it.each(['browser', 'calendar'])('stops old %s archive retries without reading the upload',async kind=>{
     vi.stubEnv('VEO_WORKSPACE_ENABLED','true');
     vi.stubEnv('VEO_DATABASE_RECOVERY_MODE','false');

@@ -16,7 +16,7 @@ try{
     const register=!!process.env.VEO_SHARD_03_PROJECT_REF;
     if(mode!=='verify'){
         out.phase='pause';
-        const hosted=await fetch('https://veoworkspace.vercel.app/api/auth/providers',{redirect:'error',signal:AbortSignal.timeout(10000)});
+        const hosted=await fetch('https://veoworkspace2.vercel.app/api/auth/providers',{redirect:'error',signal:AbortSignal.timeout(10000)});
         assert(hosted.status===503&&hosted.headers.get('x-vercel-error')==='DEPLOYMENT_PAUSED');
         if(register){
             out.phase='owner';
