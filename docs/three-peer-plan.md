@@ -1,6 +1,6 @@
 # Moving VEO to three equal databases
 
-The application still depends on Database 1. This branch contains a read-only source inventory, a placement proposal and isolated tests. No migration in this branch runs on deployment. Never use the simulated map for live requests.
+The application still depends on Database 1. The [daily placement task](three-peer-automation.md) checks the prepared private slot lists on all three peers. No application migration runs on deployment. Never use the simulated map for live requests.
 
 ## How a request should work
 

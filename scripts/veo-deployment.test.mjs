@@ -31,3 +31,22 @@ it('checks Node alignment and production-only sensitive shard keys independently
         metadataReady:false,requiredNamesPresent:true,invalidShardSecrets:['VEO_SHARD_02_SECRET_KEY','VEO_SHARD_02_DATA_KEY']
     });
 });
+it('requires the third history reader only when checking three-peer deployments',()=>{
+    const matching={...project,nodeVersion:'22.x'};
+    const inventory=(envs,threePeer)=>deploymentInventory(link,matching,envs,'22.x',{threePeer});
+    const production=key=>({key,target:['production'],type:'sensitive'});
+    const old=inventory([]).missing.map(production);
+    const third=['VEO_SHARD_03_READS','VEO_SHARD_03_PROJECT_REF','VEO_SHARD_03_SUPABASE_URL',
+        'VEO_SHARD_03_SECRET_KEY','VEO_SHARD_03_DATA_KEY'];
+    expect(inventory(old,true)).toMatchObject({threePeerCheck:true,metadataReady:false,missing:third});
+    expect(inventory(old)).toMatchObject({metadataReady:true,missing:[]});
+    const envs=[...old,...third.map(production)];
+    expect(inventory(envs,true)).toMatchObject({metadataReady:true,valuesChecked:false,invalidShardSecrets:[]});
+    envs.find(e=>e.key==='VEO_SHARD_03_READS').gitBranch='feature';
+    envs.find(e=>e.key==='VEO_SHARD_03_PROJECT_REF').target=['preview'];
+    envs.find(e=>e.key==='VEO_SHARD_03_SECRET_KEY').type='plain';
+    envs.find(e=>e.key==='VEO_SHARD_03_DATA_KEY').target.push('preview');
+    expect(inventory(envs,true)).toMatchObject({metadataReady:false,
+        missing:['VEO_SHARD_03_READS','VEO_SHARD_03_PROJECT_REF'],
+        invalidShardSecrets:['VEO_SHARD_03_SECRET_KEY','VEO_SHARD_03_DATA_KEY']});
+});

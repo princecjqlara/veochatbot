@@ -1,7 +1,12 @@
 // Aggregate-only input for a design rehearsal. No write or production cutover mode.
 import assert from 'node:assert/strict';
 import pg from 'pg';
-import {writeFileSync} from 'node:fs';
+import {writeFileSync,existsSync} from 'node:fs';
+import {join} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {RESTORED_PROJECT} from '../lib/veo-restored-baseline.mjs';
+import {measureCatalog,compareCatalog} from './catalog.mjs';
+import {readPart,mergePlan} from './target.mjs';
 import {maintenanceClient} from '../lib/veo-paused-maintenance.mjs';
 import {secondaryClient} from '../lib/veo-second-database.mjs';
 import {candidateOptions} from '../lib/veo-third-database.mjs';
@@ -11,17 +16,32 @@ import {historyDirectory,expectedHistory} from '../lib/veo-history-directory.mjs
 import {matchingHistoryBatches} from '../lib/veo-headroom.mjs';
 import {measureSupport} from './support.mjs';
 
+export async function measure({scheduled=false}={}){
 const primary=maintenanceClient(),second=secondaryClient(),third=new pg.Client({...candidateOptions(process.env),query_timeout:45000});
 const all=[primary,second,third];
 const one=async (c,sql,args)=>(await c.query(sql,args)).rows[0];
 let phase='access';
 try{
-    assert(process.argv.length===2);
+    await primary.connect();
+    // Observe the existing history lock without ever denying the ten-minute writer.
+    // Any new transfer crossing snapshots must also pass batch parity below.
+    const free=await one(primary,`SELECT NOT EXISTS(SELECT FROM pg_locks
+        WHERE locktype='advisory' AND granted AND objsubid=1
+        AND classid::bigint=((hashtext('veo-online-history')::bigint>>32)&4294967295)
+        AND objid::bigint=(hashtext('veo-online-history')::bigint&4294967295)) ok`);
+    assert(free.ok);
+    if(scheduled)assert(!existsSync(join(process.env.LOCALAPPDATA,'VEO-Recovery',RESTORED_PROJECT,'online-pending.json')));
     await Promise.all(all.map(async c=>{
-        await c.connect();
-        await c.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL lock_timeout='300ms';SET LOCAL statement_timeout='35s'; SET LOCAL jit=off; SET LOCAL max_parallel_workers_per_gather=0; SET LOCAL work_mem='6MB'");
+        if(c!==primary)await c.connect();
+        await c.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL lock_timeout='300ms';SET LOCAL statement_timeout='35s'; SET LOCAL idle_in_transaction_session_timeout='150s'; SET LOCAL jit=off; SET LOCAL max_parallel_workers_per_gather=0; SET LOCAL work_mem='6MB'");
     }));
-    assert(canRelieve((await one(primary,'select public.veo_storage_status() s')).s));
+    const health=(await one(primary,'select public.veo_storage_status() s')).s;
+    assert(canRelieve(health));
+    if(scheduled&&!health.optional_work_paused){
+        const window=await one(primary,`SELECT next_check<=clock_timestamp()+interval '3 minutes' imminent
+            FROM veo_uptime.checks WHERE task='event-archives'`);
+        assert(!window?.imminent);
+    }
     const hosts=await Promise.all(all.map(c=>one(c,`SELECT pg_database_size(current_database())::int bytes,
         NOT EXISTS(SELECT FROM pg_index WHERE NOT indisvalid OR NOT indisready) ok,
         to_regclass('public.contacts') IS NOT NULL contacts,
@@ -102,8 +122,23 @@ try{
     assert.equal(legacy.reduce((a,r)=>a+r.n,0),pilot.reduce((a,r)=>a+r.n,0));
     totals.legacy_bytes=(await one(primary,"SELECT pg_total_relation_size('veo_routing.offloaded')::int bytes")).bytes;
     const snapshot={hosts,archives,dependencies,totals,rows,support};
+    let catalog,prepared;
+    if(scheduled){
+        phase='prepared_map';
+        prepared=mergePlan(await Promise.all(all.map(db=>readPart(db))));
+        phase='catalog';
+        catalog=compareCatalog(await Promise.all(all.map(db=>measureCatalog(db))));
+    }
     await Promise.all(all.map(c=>c.query('ROLLBACK')));
-    writeFileSync('.vercel/three-peer-load.json',JSON.stringify(snapshot),{mode:0o600});
-    console.log({phase:'measured',hosts,archives,dependencies,totals});
-}catch(e){console.error({phase,code:e.code||e.name,position:e.position,line:e.stack?.match(/measure.mjs:\d+/)?.[0]});process.exitCode=1;}
+    return {snapshot,catalog,prepared};
+}catch(e){throw Object.assign(new Error('Measurement failed'),{phase,code:e.code||e.name});}
 finally{await Promise.allSettled(all.map(c=>c.end()));}
+}
+
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)try{
+    assert.equal(process.argv.length,2);
+    const {snapshot}=await measure();
+    writeFileSync('.vercel/three-peer-load.json',JSON.stringify(snapshot),{mode:0o600});
+    const {hosts,archives,dependencies,totals}=snapshot;
+    console.log({phase:'measured',hosts,archives,dependencies,totals});
+}catch(e){console.error({phase:e.phase,code:e.code||e.name});process.exitCode=1;}

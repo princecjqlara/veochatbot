@@ -2,8 +2,9 @@ import fs from 'node:fs';
 import {credential} from './local-cron/credentials.mjs';
 import {deploymentInventory} from './lib/veo-deployment.mjs';
 import {pathToFileURL} from 'node:url';
+import {parseArgs} from 'node:util';
 
-export async function verifyDeployment() {
+export async function verifyDeployment(options) {
     const project=JSON.parse(fs.readFileSync('.vercel/project.json','utf8'));
     const engine=JSON.parse(fs.readFileSync('package.json','utf8')).engines.node;
     const token=await credential();
@@ -16,10 +17,11 @@ export async function verifyDeployment() {
         return response.json();
     }
     const [current,environment]=await Promise.all([get('v9'),get('v10','/env')]);
-    return deploymentInventory(project,current,environment.envs,engine);
+    return deploymentInventory(project,current,environment.envs,engine,options);
 }
 if(process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url)try {
-    const result=await verifyDeployment();
+    const {values}=parseArgs({options:{'three-peer':{type:'boolean'}}});
+    const result=await verifyDeployment({threePeer:values['three-peer']});
     console.log(JSON.stringify(result,null,2));
     if(!result.metadataReady)process.exitCode=1;
 } catch {
