@@ -31,11 +31,13 @@ it('keeps live collection every minute and staggers background identity imports 
  expect(config.jobs).toContainEqual(expect.objectContaining({path:'/api/cron/contact-identities',schedule:'9-59/15 * * * *'}));
 });
 
-it('keeps Core running when an owner recovery call fails',async()=>{
+it.each(['false','true'])('keeps Core running when owner recovery fails with Database 3 reads %s',async(third)=>{
  vi.stubEnv('CRON_SECRET','cron');vi.stubEnv('VEO_WORKSPACE_ENABLED','true');vi.stubEnv('VEO_CONVERSATION_ROUTING','true');
- m.rpc.mockResolvedValueOnce({error:true}).mockResolvedValueOnce({data:0});
+ vi.stubEnv('VEO_SHARD_03_READS',third);
+ m.rpc.mockImplementation(async(name:string)=>name==='veo_recover_queued_contact_identities'?{data:0}:{error:true});
  m.events.mockResolvedValue(2);
  expect(await (await GET(request())).json()).toEqual({ok:true,contacts_recovered:0,processed:2,recovery:{unavailable:true}});
  expect(m.rpc).toHaveBeenNthCalledWith(1,'veo_recoverable_routes',{p_owner:expect.any(String)});
+ expect(m.rpc).toHaveBeenLastCalledWith('veo_recover_queued_contact_identities',{p_limit:100});
  expect(m.events).toHaveBeenCalledTimes(1);
 });

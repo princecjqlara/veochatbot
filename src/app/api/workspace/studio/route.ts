@@ -39,7 +39,7 @@ async function handle(req:NextRequest,write:boolean){
         }
         const saved=await db.rpc('veo_store_studio_connection',{p_actor:actor,p_tenant:tenant,p_revision:summary.revision,
             p_url:url,p_sealed:sealStudio(tenant,summary.revision+1,settings)});
-        if(saved.error?.code==='40001')return reply({error:'Settings changed. Reload first.'},409);
+        if(saved.error?.code==='PT409')return reply({error:'Settings changed. Reload first.'},409);
         if(saved.error?.code==='42501')return reply({error:'Owner access required.'},403);
         if(saved.error||saved.data!==summary.revision+1)throw Error('Unable to save');
         return reply({...summary,url,configured:true,updatedAt:new Date().toISOString(),revision:saved.data,health});

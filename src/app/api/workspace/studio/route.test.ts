@@ -47,6 +47,11 @@ it('requires the current revision and blocks moves during production',async()=>{
     expect((await post({action:'save',url:other,key})).status).toBe(409);
     expect(mocks.save).not.toHaveBeenCalled();
 });
+it('reports a concurrent change during the probe without retrying the save',async()=>{
+    mocks.save.mockResolvedValue({error:{code:'PT409'}});
+    expect((await post({action:'save',key})).status).toBe(409);
+    expect(mocks.save).toHaveBeenCalledOnce();
+});
 it('saves a tested replacement bound to the workspace and next revision',async()=>{
     mocks.save.mockResolvedValue({data:2});
     expect((await post({action:'save',key})).status).toBe(200);
