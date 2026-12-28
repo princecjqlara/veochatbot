@@ -12,7 +12,7 @@ it('shows live contact shards and only loads the distribution on demand', async 
         third_active:true, contact_shards:true, growth:{owner_fresh:true,owner:{database_bytes:235000000}},
         standby_sample:{database_bytes:95000000,disk_available_bytes:1300000000} };
     const call = vi.fn(async (url: string) => Response.json(url.endsWith('/contact-placement')
-        ? {second:5200,third:4800,local:0,pinned:210,total:10000} : summary));
+        ? {second:5200,third:4800,local:0,pinned:210,total:10000,calendar:{second:12010,third:13990,total:26000}} : summary));
     vi.stubGlobal('fetch',call);
     await act(async()=>{view=create(createElement(Health));});
     const text=JSON.stringify(view.toJSON());
@@ -23,7 +23,7 @@ it('shows live contact shards and only loads the distribution on demand', async 
     expect(call).toHaveBeenCalledTimes(1);
     await act(async()=>view.root.findAllByType('button')[1].props.onClick());
     expect(call).toHaveBeenLastCalledWith('/api/workspace/contact-placement',expect.objectContaining({cache:'no-store'}));
-    for (const label of ['5,200','4,800','10,000','210','Refresh contact counts']) expect(JSON.stringify(view.toJSON())).toContain(label);
+    for (const label of ['5,200','4,800','10,000','210','12,010','13,990','Refresh contact counts']) expect(JSON.stringify(view.toJSON())).toContain(label);
     await act(async()=>view.root.findAllByType('button')[0].props.onClick());
     expect(call.mock.calls.filter(([url])=>url.endsWith('/contact-placement'))).toHaveLength(1);
 });

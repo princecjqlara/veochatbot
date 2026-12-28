@@ -22,4 +22,9 @@ it('limits the response to reconciled aggregate counts',async()=>{
     expect(m.rpc).toHaveBeenCalledWith('veo_contact_placement_counts',{p_actor:'head'});
     m.rpc.mockResolvedValueOnce({data:{...counts,total:16}});
     expect((await request()).status).toBe(503);
+    const calendar={second:16,third:12,total:28};
+    m.rpc.mockResolvedValueOnce({data:{...counts,calendar:{...calendar,extra:'private'}}});
+    expect(await (await request()).json()).toEqual({...counts,calendar});
+    m.rpc.mockResolvedValueOnce({data:{...counts,calendar:{...calendar,total:29}}});
+    expect((await request()).status).toBe(503);
 });

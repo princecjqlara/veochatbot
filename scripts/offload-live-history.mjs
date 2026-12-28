@@ -1,4 +1,5 @@
-// Online relief for the pinned Core, packed History and independent recovery owner.
+// Verified history placement. Single-owner writes require contact placement
+// and an independently restored, encrypted local backup for every group.
 // No worker claims, inbound routing changes, payload clearing or table rewrites.
 import assert from 'node:assert/strict';
 import pg from 'pg';
@@ -12,7 +13,8 @@ import {existsSync,readFileSync,writeFileSync,unlinkSync} from 'node:fs';
 import {join} from 'node:path';
 import {RESTORED_PROJECT} from './lib/veo-restored-baseline.mjs';
 import {groupHistory,remove,parity} from './lib/veo-calendar-handoff.mjs';
-import {livePick,liveLink,checkIdle,canRelieve,due,resumePick,recent} from './lib/veo-live-offload.mjs';
+import {livePick,liveLink,checkIdle,canRelieve,due,resumePick,recent,singleOwnerEnabled,
+    transferReceipt,receiptHashes,transferTargets,publicationComplete} from './lib/veo-live-offload.mjs';
 import {contactPick,contactResumePick,contactLink,contactParity,contactOwners,groupByContactOwner,
     captureContactRoutes,lockContactRoutes,checkContactRoutes} from './lib/veo-live-offload.mjs';
 import {historyCodec,fetchSealed,SHARD_OWNER,THIRD_HISTORY_OWNER,thirdHistoryProject} from '../src/lib/veo-shard-history.mjs';
@@ -27,10 +29,20 @@ const contactPlacement=env.VEO_CONTACT_HISTORY_PLACEMENT==='true';
 thirdHistoryProject(env);
 const core=maintenanceClient(), db2=secondaryClient(), db3=new pg.Client({...candidateOptions(env),query_timeout:45000});
 const all=[core,db2,db3],codec=historyCodec(env),recovery=historyCodec(env,third);
+const destinations=new Map([[owner,db2],[third,db3]]),connected=new Set();
+let single=false;
 const one=async(c,q,p)=>(await c.query(q,p)).rows[0];
 const first=(q,p)=>one(core,q,p);
 async function assertIdle(){
     for(const id of contactPlacement?contactOwners:[owner])assert((await first(checkIdle,[id])).ok);
+}
+async function assertStorageMode(){
+    // The migration pins the last historical batch that may have a mirror.
+    // Never let a stale scheduled configuration create another such copy.
+    const {active}=await first("SELECT to_regclass('veo_routing.history_window') IS NOT NULL active");
+    assert.equal(active,single);
+    if(active)assert((await first(`SELECT EXISTS(SELECT FROM veo_routing.history_window WHERE singleton)
+        AND (SELECT count(*) FROM veo_routing.history_slots WHERE owner_id=ANY($1::uuid[]))=1024 ok`,[contactOwners])).ok);
 }
 const health=async()=>(await first('SELECT public.veo_storage_status() s')).s;
 const out={mode,phase:'opening',moved:0};
@@ -39,6 +51,18 @@ const settings=`SET LOCAL lock_timeout='500ms';SET LOCAL statement_timeout='35s'
  SET LOCAL timezone='UTC';SET LOCAL datestyle='ISO, MDY';SET LOCAL jit=off;SET LOCAL max_parallel_workers_per_gather=0;
  SET LOCAL work_mem='4MB'`;
 const journal=join(env.LOCALAPPDATA,'VEO-Recovery',RESTORED_PROJECT,'online-pending.json');
+function descriptor(backup_hash,records){
+    const {owner:owner_id,page:page_id,batch,tenant:tenant_id}=records[0].pointer;
+    assert(contactOwners.includes(owner_id)&&records.every(({pointer:p})=>
+        p.batch===batch&&p.owner===owner_id&&p.page===page_id&&p.tenant===tenant_id));
+    return {batch,owner_id,page_id,tenant_id,backup_hash,rows_verified:records.length};
+}
+async function published(expected){
+    const {rows}=await core.query(`SELECT batch,owner_id,page_id,tenant_id,backup_hash,rows_verified
+        FROM veo_routing.calendar_batches WHERE batch=ANY($1::uuid[]) OR backup_hash=ANY($2::text[])`,
+        [expected.map(g=>g.batch),expected.map(g=>g.backup_hash)]);
+    return publicationComplete(expected,rows);
+}
 async function select(){
     await core.query('BEGIN;'+settings);
     // Serialize with the hourly object archiver, which acquires the same row
@@ -47,13 +71,12 @@ async function select(){
     await assertIdle();
     if(existsSync(journal)){
         assert(live);
-        const hashes=JSON.parse(readFileSync(journal,'utf8'));
-        const records=hashes.flatMap(h=>readHandoffBackup(h));
+        const hashes=receiptHashes(readFileSync(journal,'utf8'),single);
+        const saved=hashes.map(h=>readHandoffBackup(h));
+        const records=saved.flat();
         assert(records.length>0&&records.length<=4000);
-        const {n}=await first('SELECT coalesce(sum(rows_verified),0)::int n FROM veo_routing.calendar_batches WHERE backup_hash=ANY($1::text[])',[hashes]);
-        if(n===records.length)unlinkSync(journal);
+        if(await published(saved.map((group,i)=>descriptor(hashes[i],group))))unlinkSync(journal);
         else {
-            assert.equal(n,0);
             const keys=records.map(x=>JSON.parse(x.line).event_key);
             assert.equal((await core.query(contactPlacement?contactResumePick:resumePick,[keys.length,keys])).rowCount,keys.length);
             return (await core.query('SELECT event_key,page_id,tenant,fb,cleared,line FROM pg_temp.picked ORDER BY event_key COLLATE "C"')).rows;
@@ -74,6 +97,7 @@ async function select(){
 }
 async function store(c,rows,secondary){
     const id=secondary?owner:third,engine=secondary?codec:recovery;
+    assert(rows.length&&(!single||rows.every(r=>r.pointer.owner===id)));
     const data=rows.map(r=>{
         const p={...r.pointer,owner:id}, k=engine.lookup(p,r.event_key);
         const body=Buffer.from(engine.seal(k,r.line),'hex');
@@ -85,11 +109,11 @@ async function store(c,rows,secondary){
      pg_try_advisory_xact_lock(hashtextextended('veo-owner-optional-storage',0)) locked,
      NOT EXISTS(SELECT FROM pg_index WHERE NOT indisvalid OR NOT indisready) healthy`);
     assert(state.id===id&&state.locked&&state.healthy);
-    assert(fitsOwner(Number(state.bytes),data.reduce((n,x)=>n+x.body.length,0),rows.length));
     const table=secondary?'veo_messages.history_all':'veo_messages.history';
     const exists=await one(c,`SELECT count(*)::int n FROM ${table} WHERE batch=ANY($1::uuid[])`,[batches]);
     assert(exists.n===0||exists.n===rows.length);
     if(!exists.n){
+        assert(fitsOwner(Number(state.bytes),data.reduce((n,x)=>n+x.body.length,0),rows.length));
         // Use binary parameters to avoid hex/base64 expansion over the session pooler.
         await c.query('CREATE TEMP TABLE incoming(lookup bytea,batch uuid,sealed bytea) ON COMMIT DROP');
         for(let offset=0;offset<data.length;offset+=600){
@@ -128,13 +152,14 @@ async function store(c,rows,secondary){
         assert(engine.open(x.p,x.r.event_key,body)===x.r.line);
     }
 }
-async function publish(groups,n){
+async function publish(groups,n,targets){
     out.phase='publish';
     assert(canRelieve(await health()));
     await core.query("SET LOCAL statement_timeout='18s'; SET LOCAL transaction_timeout='30s'");
     // Hold only short publication locks. No network copy or API call under these locks.
     await core.query(`LOCK TABLE public.conversation_export_jobs,veo_routing.pages,veo_routing.tickets,
         veo_routing.calendar_batches,app_private.veo_event_archives IN SHARE ROW EXCLUSIVE MODE NOWAIT`);
+    await assertStorageMode();
     await assertIdle();
     if(contactPlacement){
         await core.query(lockContactRoutes);
@@ -165,21 +190,24 @@ async function publish(groups,n){
     out.phase='commit';
     if(contactPlacement)assert(!out.connectionLost);
     await core.query(live?'COMMIT':'ROLLBACK');
-    await Promise.all([db2.query('ROLLBACK'),db3.query('ROLLBACK')]);
-    const confirmed=await first('SELECT coalesce(sum(rows_verified),0)::int n FROM veo_routing.calendar_batches WHERE batch=ANY($1::uuid[])',[batches]);
-    assert.equal(confirmed.n,live?n:0);
+    await Promise.all(targets.map(([id])=>destinations.get(id).query('ROLLBACK')));
+    assert.equal(await published(groups.map(g=>descriptor(g.backup,g))),live);
     if(live)out.moved+=n;
 }
 try {
     assert(['auto','apply','preview'].includes(mode)&&process.argv.length<=5&&Number.isInteger(size)&&size>0&&size<=4000&&Number.isInteger(limit)&&limit>=1&&limit<=60);
+    single=singleOwnerEnabled(env);
+    if(single)out.singleOwner=true;
     assert(env.VEO_SHARD_02_READS==='true'&&env.VEO_CONVERSATION_ROUTING==='false');
     if(contactPlacement)assert(env.VEO_SHARD_03_READS==='true');
     await core.connect();
     assert((await first("SELECT pg_try_advisory_lock(hashtext('veo-online-history')) ok")).ok);
+    await assertStorageMode();
+    if(existsSync(journal))receiptHashes(readFileSync(journal,'utf8'),single);
     for(let i=0;i<(live?limit:1);i++){
         out.phase='health';
         const s=await health();
-        if(mode==='auto'&&!due(s)){out.phase=canRelieve(s)?'below threshold':'resource pause';break;}
+        if(mode==='auto'&&!due(s)&&!existsSync(journal)){out.phase=canRelieve(s)?'below threshold':'resource pause';break;}
         assert(canRelieve(s));
         if(mode==='auto'&&!s.optional_work_paused&&!existsSync(journal)){
             const window=await first(`SELECT next_check<=clock_timestamp()+interval '3 minutes' imminent
@@ -191,11 +219,8 @@ try {
                WHERE status='done' AND last_error IS NULL AND lease_until IS NULL AND ${recent}) ok`)).ok){
                 out.phase='caught up';break;
             }
-            await Promise.all([db2.connect(),db3.connect()]);
             verifyShardKeyBackup(Buffer.from(env.VEO_SHARD_03_DATA_KEY,'base64url'),third);
         }
-        const hosts=await Promise.all([readOwnerCapacity(),readStandbyCapacity()]);
-        for(const h of hosts)assert(h.disk_available_bytes>900000000&&h.database_bytes<placementTarget);
         out.phase='select';
         const rows=await select();
         if(!rows.length){await core.query('ROLLBACK');out.phase='caught up';break;}
@@ -207,8 +232,18 @@ try {
             await core.query('ALTER TABLE pg_temp.history_routes ADD PRIMARY KEY(event_key);ANALYZE pg_temp.history_routes');
             const placements=await core.query('SELECT event_key,owner_id FROM pg_temp.history_routes');
             groups=groupByContactOwner(rows,placements.rows,codec,recovery);
-            out.phase='backup';
         }else groups=groupHistory(rows,codec);
+        const targets=transferTargets(rows,single);
+        out.phase='destination capacity';
+        await Promise.all(targets.map(async([id])=>{
+            const h=await (id===owner?readOwnerCapacity():readStandbyCapacity());
+            assert(h.disk_available_bytes>900000000&&h.database_bytes<placementTarget);
+            if(!connected.has(id)){
+                await destinations.get(id).connect();
+                connected.add(id);
+            }
+        }));
+        out.phase='backup';
         for(const group of groups){
             const records=group.map(({pointer,line})=>({pointer,line}));
             const {hash,restored}=backupHistory(records);
@@ -221,15 +256,22 @@ try {
           json_populate_record(NULL::public.veo_event_inbox,s.line::json) r WHERE row_to_json(r)::text=s.line`,[rows.map(r=>digest(r.line))]);
         assert.equal(restored.n,rows.length);
         if(live){
-            const receipt=JSON.stringify(groups.map(g=>g.backup));
+            const receipt=transferReceipt(groups.map(g=>g.backup),single);
             if(!existsSync(journal))writeFileSync(journal,receipt,{flag:'wx',flush:true});
             assert.equal(readFileSync(journal,'utf8'),receipt);
         }
         out.phase='verify owners';
-        await Promise.all([store(db3,rows,false),store(db2,rows,true)]);
+        await Promise.all(targets.map(([id,list])=>store(destinations.get(id),list,id===owner)));
+        if(single){
+            out.phase='recheck recovery';
+            for(const group of groups)assert.deepEqual(readHandoffBackup(group.backup),
+                group.map(({pointer,line})=>({pointer,line})));
+            if(live)assert.equal(readFileSync(journal,'utf8'),transferReceipt(groups.map(g=>g.backup),single));
+            out.owners=contactOwners.map(id=>targets.find(([dest])=>dest===id)?.[1].length??0);
+        }
         for(let attempt=0;;attempt++){
             await core.query('SAVEPOINT publication');
-            try{await publish(groups,rows.length);break;}
+            try{await publish(groups,rows.length,targets);break;}
             catch(e){
                 if(e.code!=='55P03'||out.phase!=='publish'||attempt>=3)throw e;
                 await core.query('ROLLBACK TO publication; RELEASE publication');

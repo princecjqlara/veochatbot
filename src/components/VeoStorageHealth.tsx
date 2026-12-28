@@ -6,7 +6,8 @@ import { subscribeSharedJsonPolling, type SharedPollingSubscription } from '@/li
 import { responseError } from '@/lib/retry-after';
 const mb = (bytes: number | null | undefined) => bytes == null ? 'Unavailable' : (bytes / 1000000).toFixed(1) + ' MB';
 const checkedAt = (stamp: string) => new Date(stamp).toLocaleString('en-PH', { timeZone: 'Asia/Manila' }) + ' PHT';
-type Counts = { second: number; third: number; local: number; pinned: number; total: number };
+type Counts = { second: number; third: number; local: number; pinned: number; total: number;
+    calendar?: {second: number; third: number; total: number} };
 
 function ContactDistribution() {
     const [counts, setCounts] = useState<Counts | null>(null);
@@ -41,9 +42,9 @@ function ContactDistribution() {
         </button>
         {failed && <p role="alert">Contact counts are unavailable. Try again.</p>}
         {counts && <div aria-live="polite" className="mt-2 tabular-nums">
-            <p>Database 2 · {counts.second.toLocaleString('en-PH')} contacts</p>
-            <p>Database 3 · {counts.third.toLocaleString('en-PH')} contacts</p>
-            <p>Core · {counts.local.toLocaleString('en-PH')} contacts</p>
+            <p>Database 2 · {counts.second.toLocaleString('en-PH')} contacts{counts.calendar && <> · {counts.calendar.second.toLocaleString('en-PH')} archived calendar messages</>}</p>
+            <p>Database 3 · {counts.third.toLocaleString('en-PH')} contacts{counts.calendar && <> · {counts.calendar.third.toLocaleString('en-PH')} archived calendar messages</>}</p>
+            <p>Core · {counts.local.toLocaleString('en-PH')} local contact routes</p>
             <p className="text-xs">{counts.total.toLocaleString('en-PH')} total, including {counts.pinned.toLocaleString('en-PH')} fixed assignments. Counts update on request.</p>
         </div>}
     </div>;
@@ -127,7 +128,7 @@ export default function VeoStorageHealth({ compact = false }: { compact?: boolea
                     </div>
                 </>}
             </div>
-            {contactShards && <p>Each contact is assigned by Page and sender ID. Existing assignments stay in place. Both shards keep encrypted copies of newly transferred messages, so storage sizes can differ even with similar contact counts.</p>}
+            {contactShards && <p>Each contact has a route based on Page and sender ID. New archived messages go to that contact’s shard. Core keeps the contact directory, live inbox, calendar index and financial ledger. Message sizes vary, so similar contact counts can use different amounts of storage.</p>}
             {contactShards && <ContactDistribution key={scope} />}
             {data.checked_at && <p className="text-xs text-slate-600">Storage report from {checkedAt(data.checked_at)}</p>}
             {growth ? <p>Each database has a {mb(data.database_budget_bytes)} app budget. Historical imports pause at 350 MB or earlier. Optional work pauses at 400 MB. Incoming messages still need space on Core.</p>

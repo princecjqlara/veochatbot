@@ -1,4 +1,7 @@
-// Aggregate-only inventory of the pinned pair. No worker leases or writes.
+// Aggregate-only inventory of the three databases. No worker leases or writes.
+import pg from 'pg';
+import {candidateOptions} from './lib/veo-third-database.mjs';
+import {historyDirectory,expectedHistory} from './lib/veo-history-directory.mjs';
 import assert from 'node:assert/strict';
 import {maintenanceClient,storageJob} from './lib/veo-paused-maintenance.mjs';
 import {ownerHistoryLayout,secondaryClient} from './lib/veo-second-database.mjs';
@@ -14,6 +17,7 @@ import {standbyScenario} from './lib/veo-standby-capacity.mjs';
 // Stress each project independently. This is not a prediction of future mix.
 const stressBytes=28687258;
 const db=maintenanceClient(),owner=secondaryClient();
+let third;
 const report={measuredAt:new Date().toISOString(),stressBytes,placementTarget};
 const one=async(c,q,p)=>(await c.query(q,p)).rows[0];
 async function measure(c,remote){
@@ -65,13 +69,28 @@ try{
         (SELECT count(*)::int FROM pg_index WHERE NOT indisvalid OR NOT indisready) owner_invalid_indexes,
         EXISTS(SELECT FROM veo_messages.identity WHERE id=$1) identity_verified`,[SHARD_OWNER]);
     assert(actual.identity_verified);
+    const calendar=await historyDirectory(db);
+    source.third_primary=calendar.reduce((n,b)=>n+(b.mirrored&&b.owner_id===SHARD_OWNER?0:b.third_count),0);
+    source.mirrors=calendar.reduce((n,b)=>n+(b.mirrored?b.n:0),0);
     const directory=(await db.query(`SELECT h.batch,sum(h.rows_verified)::int n
         FROM veo_routing.history h JOIN veo_routing.lanes l ON l.id=h.lane_id
-        WHERE l.owner_id=$1 GROUP BY h.batch
-        UNION ALL SELECT batch,rows_verified FROM veo_routing.calendar_batches WHERE owner_id IN ($1,$2)`,[SHARD_OWNER,THIRD_HISTORY_OWNER])).rows;
+        WHERE l.owner_id=$1 GROUP BY h.batch`,[SHARD_OWNER])).rows;
+    directory.push(...expectedHistory(calendar,'second_count'));
     const stored=(await owner.query(`SELECT batch,count(*)::int n FROM ${layout.records} GROUP BY batch`)).rows;
     actual.stored=stored.reduce((sum,row)=>sum+row.n,0);
     report.historyBatches={expected:directory.length,stored:stored.length,matched:matchingHistoryBatches(directory,stored)};
+    const expected=expectedHistory(calendar,'third_count');
+    let other=[];
+    if(expected.length||process.env.VEO_SHARD_03_READS==='true'){
+        third=new pg.Client(candidateOptions(process.env));
+        await third.connect();
+        await third.query("BEGIN READ ONLY;SET LOCAL statement_timeout='12s'");
+        assert((await one(third,`SELECT (SELECT id FROM veo_messages.identity)=$1
+            AND NOT EXISTS(SELECT FROM pg_index WHERE NOT indisvalid OR NOT indisready) ok`,[THIRD_HISTORY_OWNER])).ok);
+        other=(await third.query('SELECT batch,count(*)::int n FROM veo_messages.history GROUP BY batch')).rows;
+    }
+    report.thirdBatches={expected:expected.length,stored:other.length,matched:matchingHistoryBatches(expected,other)};
+    actual.third_stored=other.reduce((n,b)=>n+b.n,0);
     report.counts={...source,...actual,total:source.inbox+source.archive+source.pilot+source.linked};
     report.controls=await one(db,controls);
     delete report.controls.pending_signature;
@@ -80,7 +99,7 @@ try{
        SELECT count(*)::int n FROM veo_routing.calendar_batches b LEFT JOIN counts c ON b.number=c.history_number
        WHERE b.rows_verified IS DISTINCT FROM c.n`);
     report.countsReconciled=report.historyBatches.matched && source.pilot===source.pilot_directory && source.linked===source.directory &&
-       source.pilot+source.linked===actual.stored && mismatch.n===0;
+       report.thirdBatches.matched && source.pilot+source.linked+source.mirrors===actual.stored+actual.third_stored && mismatch.n===0;
     report.bothBelowTarget=report.core.belowTarget&&report.owner.belowTarget;
     report.weeklyStressFits=[report.core,report.owner].every(p=>p.fullStressDaysBelowPause>=7);
     if(process.env.VEO_SHARD_03_READS==='true'){
@@ -103,6 +122,6 @@ try{
     report.error=e.code||e.name;
     process.exitCode=1;
 }finally{
-    await Promise.allSettled([db.end(),owner.end()]);
+    await Promise.allSettled([db.end(),owner.end(),third?.end()]);
     console.log(JSON.stringify(report,null,2));
 }

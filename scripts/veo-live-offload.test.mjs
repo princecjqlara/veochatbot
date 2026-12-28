@@ -1,11 +1,81 @@
 import {test} from 'vitest';
 import assert from 'node:assert/strict';
-import {canRelieve,due,livePick,resumePick,liveLink,checkIdle} from './lib/veo-live-offload.mjs';
+import {canRelieve,due,livePick,resumePick,liveLink,checkIdle,singleOwnerEnabled,transferTargets,
+    transferReceipt,receiptHashes,publicationComplete} from './lib/veo-live-offload.mjs';
 import {fitsOwner} from './lib/veo-history-capacity.mjs';
 import {contactOwners,groupByContactOwner,captureContactRoutes,lockContactRoutes,checkContactRoutes,
     contactPick,contactResumePick,contactLink,contactParity} from './lib/veo-live-offload.mjs';
 import {groupHistory} from './lib/veo-calendar-handoff.mjs';
+import {withPlacement,expectedHistory} from './lib/veo-history-directory.mjs';
+import {matchingHistoryBatches} from './lib/veo-headroom.mjs';
 import {PGlite} from '@electric-sql/pglite';
+
+test('inventory accepts legacy, mirrored, split and new owner-only batches and flags orphan copies',()=>{
+    const [second,third]=contactOwners;
+    const defaults={n:5,last_number:4,recent:true,split:false,owner_id:second};
+    const sources=[
+        {batch:'a',number:1,recent:false},
+        {batch:'b',number:2},
+        {batch:'c',number:3,split:true,second_count:2,third_count:3},
+        {batch:'d',number:4,split:true,second_count:0,third_count:5},
+        {batch:'e',number:5,owner_id:third},
+        {batch:'f',number:6}
+    ].map(row=>withPlacement({...defaults,...row}));
+    const two=expectedHistory(sources,'second_count'),three=expectedHistory(sources,'third_count');
+    assert(matchingHistoryBatches(two,[{batch:'a',n:5},{batch:'b',n:5},{batch:'c',n:2},{batch:'f',n:5}]));
+    assert(matchingHistoryBatches(three,[{batch:'b',n:5},{batch:'c',n:3},{batch:'d',n:5},{batch:'e',n:5}]));
+    assert(!matchingHistoryBatches(two,[...two,{batch:'d',n:5}]));
+    assert(!matchingHistoryBatches(three,three.slice(1)));
+    assert.throws(()=>withPlacement({...sources[2],third_count:4}));
+});
+
+test('requires explicit single-owner placement and both readers before opening a transfer',()=>{
+    const enabled={VEO_SINGLE_OWNER_HISTORY:'true',VEO_CONTACT_HISTORY_PLACEMENT:'true',
+        VEO_SHARD_02_READS:'true',VEO_SHARD_03_READS:'true',VEO_CONVERSATION_ROUTING:'false'};
+    assert(!singleOwnerEnabled({}));
+    assert(!singleOwnerEnabled({...enabled,VEO_SINGLE_OWNER_HISTORY:'false'}));
+    assert(singleOwnerEnabled(enabled));
+    for(const flag of Object.keys(enabled))assert.throws(()=>singleOwnerEnabled({...enabled,[flag]:'invalid'}));
+    assert.throws(()=>singleOwnerEnabled({...enabled,VEO_CONTACT_HISTORY_PLACEMENT:'false'}));
+});
+
+test('writes each contact to one designated host, skipping hosts without assigned rows',()=>{
+    const [second,third]=contactOwners;
+    const rows=[third,second,third,third].map((owner,i)=>({event_key:String(i),pointer:{owner,batch:owner}}));
+    assert.deepEqual(transferTargets(rows,true),[[second,[rows[1]]],[third,[rows[0],rows[2],rows[3]]]]);
+    assert.deepEqual(transferTargets(rows.slice(2),true),[[third,rows.slice(2)]]);
+    assert.deepEqual(transferTargets(rows,false),[[second,rows],[third,rows]]);
+    assert.throws(()=>transferTargets([],true));
+    assert.throws(()=>transferTargets([...rows,rows[0]],true));
+    assert.throws(()=>transferTargets([...rows,{event_key:'4',pointer:{owner:'unknown',batch:'x'}}],true));
+    assert.throws(()=>transferTargets([...rows,{event_key:'4',pointer:{owner:third,batch:second}}],true));
+});
+
+test('never crosses storage modes or silently ignores damaged journal receipts',()=>{
+    const hashes=['a'.repeat(64),'b'.repeat(64)];
+    assert.equal(transferReceipt(hashes,false),JSON.stringify(hashes));
+    for(const single of [false,true]){
+        const text=transferReceipt(hashes,single);
+        assert.deepEqual(receiptHashes(text,single),hashes);
+        assert.throws(()=>receiptHashes(text,!single));
+        assert.throws(()=>receiptHashes(text.slice(0,-1),single));
+        for(const bad of [[],['incorrect'],[hashes[0],hashes[0]]])assert.throws(()=>transferReceipt(bad,single));
+    }
+    assert.throws(()=>receiptHashes(transferReceipt(hashes,true).replace('"version":1','"version":2'),true));
+});
+
+test('only clears an interrupted journal after exact publication, including destination and row count',()=>{
+    const expected=contactOwners.map((id,i)=>({batch:'b'+i,owner_id:id,page_id:'p',tenant_id:'t',
+        backup_hash:'h'+i,rows_verified:3}));
+    assert.equal(publicationComplete(expected,[]),false);
+    assert(publicationComplete(expected,[...expected].reverse()));
+    assert.throws(()=>publicationComplete(expected,[expected[0]]));
+    for(const key of Object.keys(expected[0])){
+        const bad=[{...expected[0],[key]:'other'},expected[1]];
+        assert.throws(()=>publicationComplete(expected,bad));
+    }
+    assert.throws(()=>publicationComplete(expected,[{...expected[0],rows_verified:2},{...expected[1],rows_verified:4}]));
+});
 
 test('splits a Page by destination, preserving DB2 defaults and deterministic restart pointers',()=>{
     const rows=['a','a','b','a'].map((page,i)=>({page_id:page,tenant:'t',fb:page,event_key:String(i),line:String(i)}));

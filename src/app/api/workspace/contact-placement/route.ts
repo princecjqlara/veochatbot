@@ -15,6 +15,14 @@ export async function GET(request:NextRequest){
         const {total,pinned,local,second,third}=data;
         if(![total,pinned,local,second,third].every(n=>Number.isSafeInteger(n)&&n>=0)
             ||pinned>total||total!==local+second+third)throw Error();
+        const calendar=data.calendar;
+        if(calendar!=null){
+            if(![calendar.second,calendar.third,calendar.total].every(n=>Number.isSafeInteger(n)&&n>=0)
+                ||calendar.second+calendar.third!==calendar.total)throw Error();
+            return reply({total,pinned,local,second,third,calendar:{
+                total:calendar.total,second:calendar.second,third:calendar.third
+            }});
+        }
         return reply({total,pinned,local,second,third});
     }catch{return reply({error:'Contact counts unavailable'},503);}
 }

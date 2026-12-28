@@ -61,6 +61,50 @@ export function groupByContactOwner(rows,placements,db2,db3){
     }
     return grouped.flatMap((list,i)=>groupHistory(list,i===0?db2:db3,contactOwners[i]));
 }
+
+// Mirrored transfers use the original array receipt. A different journal shape
+// makes interrupted single-copy transfers impossible to resume in mirror mode.
+export function singleOwnerEnabled(env){
+    assert([undefined,'true','false'].includes(env.VEO_SINGLE_OWNER_HISTORY));
+    if(env.VEO_SINGLE_OWNER_HISTORY!=='true')return false;
+    assert(env.VEO_CONTACT_HISTORY_PLACEMENT==='true' && env.VEO_SHARD_02_READS==='true'
+        && env.VEO_SHARD_03_READS==='true' && env.VEO_CONVERSATION_ROUTING==='false');
+    return true;
+}
+export function transferReceipt(hashes,single){
+    assert(Array.isArray(hashes)&&hashes.length>0&&hashes.length<=4000);
+    assert(new Set(hashes).size===hashes.length&&hashes.every(h=>typeof h==='string'&&/^[a-f0-9]{64}$/.test(h)));
+    return JSON.stringify(single?{version:1,mode:'single-owner',hashes}:hashes);
+}
+export function receiptHashes(text,single){
+    const saved=JSON.parse(text),hashes=single?saved?.hashes:saved;
+    assert.equal(transferReceipt(hashes,single),text);
+    return hashes;
+}
+export function transferTargets(rows,single){
+    assert(rows.length>0);
+    const keys=new Set(),batches=new Map(),targets=new Map(contactOwners.map(id=>[id,[]]));
+    for(const row of rows){
+        const {owner,batch}=row.pointer;
+        assert(targets.has(owner)&&batch&&row.event_key&&!keys.has(row.event_key));
+        assert(!batches.has(batch)||batches.get(batch)===owner);
+        keys.add(row.event_key);
+        batches.set(batch,owner);
+        targets.get(owner).push(row);
+    }
+    if(!single)return contactOwners.map(id=>[id,rows]);
+    return [...targets].filter(([,items])=>items.length);
+}
+// Empty means retry. Any partially-published or inconsistent directory must
+// block the worker with the journal intact, even if the total count matches.
+export function publicationComplete(expected,published){
+    assert(expected.length&&new Set(expected.map(x=>x.backup_hash)).size===expected.length);
+    if(!published.length)return false;
+    assert.equal(expected.length,published.length);
+    const byHash=new Map(published.map(x=>[x.backup_hash,x]));
+    for(const item of expected)assert.deepEqual(byHash.get(item.backup_hash),item);
+    return true;
+}
 export const checkIdle=`SELECT (${liveIdle}) AND NOT EXISTS(SELECT FROM app_private.veo_event_archive_control
     WHERE lease_until>clock_timestamp()) AND NOT EXISTS(SELECT FROM pg_index WHERE NOT indisvalid OR NOT indisready)
     AND EXISTS(SELECT FROM pg_trigger WHERE tgrelid='public.veo_event_inbox'::regclass AND tgname='require_route' AND tgenabled='O') ok`;
