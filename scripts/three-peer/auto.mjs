@@ -27,6 +27,21 @@ try{
     publish(join(dir,'candidate.json'),proposal);
     publish(join(dir,'worklist.json'),worklist);
     publish(last,status);
+    // Retry failed rehearsals independently of the read-only report. Rehearse
+    // at most weekly after success. Never open a production transfer client.
+    const proof=join(dir,'rehearsal.json');
+    const prior=existsSync(proof)?JSON.parse(readFileSync(proof,'utf8')):null;
+    const age=Date.now()-Date.parse(prior?.checkedAt);
+    if(!prior?.syntheticSingleCopy||prior.planId!==status.planId||!Number.isFinite(age)||
+        age<0||age>=7*86400000||prior.tables!==status.catalog.tables.total){
+        phase='schema_rehearsal';
+        const {loadSchema,rehearse}=await import('./rehearse.mjs');
+        const schema=await loadSchema();
+        assert(schema.tables.length===status.catalog.tables.total&&!schema.warnings.unsupportedTypes);
+        const check=await rehearse(schema,input.prepared,status.reviewFirst);
+        assert(check.syntheticSingleCopy&&!check.serving);
+        publish(proof,{...check,checkedAt:new Date().toISOString()});
+    }
     publish(attempt,status);
     console.log('Placement measurement complete. No application routes changed.');
 }catch(e){

@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseAdmin } from './supabase';
 import { verifyWebhookSignature } from './facebook';
 import { messengerTimestamp } from './messenger-timestamp';
-import { veoEventReplay, replayFailureStages } from './veo-event-context';
+import { veoEventReplay, replayFailureStages, peerEventClient } from './veo-event-context';
 import { runBackgroundJob } from './background-run';
 import { requestDeadline } from './request-deadline';
 import { conversationWritesEnabled, hostedConversationQueue } from './veo-conversation-transport';
@@ -15,6 +15,12 @@ export type WorkspaceEvent = { p_fb_page: string; p_key: string; p_at: string; p
 export type PersistEvents = (events: WorkspaceEvent[], signal: AbortSignal) => Promise<void>;
 
 function coreWriter(signal: AbortSignal): PersistEvents {
+    if (process.env.VEO_PEER_INBOX_ENABLED === 'true') {
+        return async events => {
+            const {peerInbox}=await import('./veo-peer-events');
+            await (await peerInbox()).persist(events,signal);
+        };
+    }
     const db = getSupabaseAdmin(signal, 'ingest');
     if (conversationWritesEnabled()) return hostedConversationQueue(db,signal).persist;
     return async events => {
@@ -77,6 +83,14 @@ export async function receiveWorkspaceEvents(request: Request, afterPersist?: ()
     }
 }
 export async function processWorkspaceEvents(handler: (request: NextRequest) => Promise<Response>, origin: string, processingBudgetMs = 210000, options: { maxEvents?: number } = {}) {
+    if (process.env.VEO_PEER_INBOX_ENABLED === 'true') {
+        const {peerInbox}=await import('./veo-peer-events');
+        const inbox=await peerInbox();
+        return inbox.drain(({event,subject})=>{
+            const {client}=inbox.clients.resolve(subject,subject);
+            return peerEventClient.run(client,()=>replayPayload(handler,origin,event.p_payload));
+        },processingBudgetMs,Math.min(2000,Math.max(1,Math.floor(options.maxEvents||200))));
+    }
     if (process.env.VEO_WORKSPACE_ENABLED === 'true') {
         const result = await runBackgroundJob('event-drain', () => drainWorkspaceEvents(handler, origin, processingBudgetMs, options), getSupabaseAdmin());
         return typeof result === 'number' ? result : 0;

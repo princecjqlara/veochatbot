@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getChatbotSalesStopReason } from '@/lib/chatbot-sales-stop';
 import { receiveWorkspaceEvents } from '@/lib/veo-events';
 import { wakeWorkspaceEvents } from '@/lib/veo-event-wake';
-import { veoEventReplay, type ReplayFailureStage } from '@/lib/veo-event-context';
+import { veoEventReplay, peerEventClient, type ReplayFailureStage } from '@/lib/veo-event-context';
 import { syncMessengerStageHistory } from '@/lib/messenger-stage-sync';
 import { canAutomateReply } from '@/lib/human-agent-window';
 import { messengerTimestamp } from '@/lib/messenger-timestamp';
@@ -198,7 +198,11 @@ export async function POST(request: NextRequest) {
         }
 
         const data = JSON.parse(body);
-        const supabase = getSupabaseAdmin();
+        const peer = peerEventClient.getStore();
+        if (process.env.VEO_PEER_INBOX_ENABLED === 'true' && !peer) {
+            return NextResponse.json({error:'Missing event owner'}, {status:503});
+        }
+        const supabase = peer ?? getSupabaseAdmin();
         let hadCriticalFailure = false;
         let failureStage = '';
         const fail = (stage: ReplayFailureStage) => {

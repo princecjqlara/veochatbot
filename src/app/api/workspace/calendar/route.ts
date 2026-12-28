@@ -25,6 +25,23 @@ export async function GET(request: NextRequest) {
         const day = q.get('day') || (range.today.startsWith(month) ? range.today : range.days[0]);
         if (!range.days.includes(day)) throw Object.assign(new Error('Choose a date in the selected month'), { status: 400 });
         if (page && (!uuid(page) || !scope.page_ids.includes(page))) return NextResponse.json({ error: 'Page access denied' }, { status: 403 });
+        if (q.get('view') === 'peer_activity') {
+            if (process.env.VEO_PEER_ACTIVITY_ENABLED !== 'true') return NextResponse.json({error:'Unavailable'},{status:404});
+            try {
+                const {createPeerClients}=await import('@/lib/veo-peer-clients');
+                const {peerDayReport}=await import('@/lib/veo-peer-report');
+                const {owners,epochs}=JSON.parse(process.env.VEO_PEER_INBOX_CONFIG||'{}');
+                const report=await peerDayReport(createPeerClients({owners,epochs}),{
+                    actor:scope.user_id,tenant:scope.tenant_id,pages:page?[page]:scope.page_ids,day
+                },AbortSignal.any([request.signal,AbortSignal.timeout(10000)]));
+                if(Date.parse(report.scope.launch_at)!==Date.parse(scope.launch_at))throw new Error('Scope changed');
+                return NextResponse.json({complete:true,day,totals:report.totals,pages:report.pages},
+                    {headers:{'Cache-Control':'no-store'}});
+            }catch(error){
+                return NextResponse.json({error:'Complete activity report unavailable'},
+                    {status:(error as {status?:number})?.status===403?403:503,headers:{'Cache-Control':'no-store'}});
+            }
+        }
         const db = getSupabaseAdmin(undefined, 'calendar');
         const scopeKey = JSON.stringify([scope.tenant_id, scope.user_id, scope.role, scope.launch_at,
             [...scope.page_ids].sort(), [...(scope.worker_ids || [])].sort(), month, page, range.today]);
