@@ -7,6 +7,36 @@ vi.mock('next-auth/react', () => ({ useSession: () => ({ data: { user: auth } })
 import Health from './VeoStorageHealth';
 let view: ReactTestRenderer;
 afterEach(async () => { if (view) await act(async () => view.unmount());auth.id='owner';auth.role='owner';vi.unstubAllGlobals();vi.useRealTimers(); });
+it('shows live contact shards and only loads the distribution on demand', async () => {
+    const summary = { status:'healthy', maintenance_healthy:true, metrics_fresh:true, resource_metrics_fresh:true,
+        third_active:true, contact_shards:true, growth:{owner_fresh:true,owner:{database_bytes:235000000}},
+        standby_sample:{database_bytes:95000000,disk_available_bytes:1300000000} };
+    const call = vi.fn(async (url: string) => Response.json(url.endsWith('/contact-placement')
+        ? {second:5200,third:4800,local:0,pinned:210,total:10000} : summary));
+    vi.stubGlobal('fetch',call);
+    await act(async()=>{view=create(createElement(Health));});
+    const text=JSON.stringify(view.toJSON());
+    expect(text).toContain('Database 2 · Contact shard');
+    expect(text).toContain('Database 3 · Contact shard');
+    expect(text).toContain('95.0 MB');
+    expect(text).not.toContain('Excluded from active capacity');
+    expect(call).toHaveBeenCalledTimes(1);
+    await act(async()=>view.root.findAllByType('button')[1].props.onClick());
+    expect(call).toHaveBeenLastCalledWith('/api/workspace/contact-placement',expect.objectContaining({cache:'no-store'}));
+    for (const label of ['5,200','4,800','10,000','210','Refresh contact counts']) expect(JSON.stringify(view.toJSON())).toContain(label);
+    await act(async()=>view.root.findAllByType('button')[0].props.onClick());
+    expect(call.mock.calls.filter(([url])=>url.endsWith('/contact-placement'))).toHaveLength(1);
+});
+it('flags a missing active shard sample and refuses mismatched counts',async()=>{
+    vi.stubGlobal('fetch',vi.fn(async(url:string)=>Response.json(url.endsWith('/contact-placement')
+        ? {second:2,third:2,local:0,total:12,pinned:0}
+        : {status:'healthy',third_active:true,contact_shards:true,maintenance_healthy:true,metrics_fresh:true,
+            resource_metrics_fresh:true,growth:{owner_fresh:true,owner:{database_bytes:100000000}}})));
+    await act(async()=>{view=create(createElement(Health,{compact:true}));});
+    expect(JSON.stringify(view.toJSON())).toContain('Database 3 measurements are unavailable');
+    await act(async()=>view.root.findAllByType('button')[1].props.onClick());
+    expect(JSON.stringify(view.toJSON())).toContain('Contact counts are unavailable');
+});
 it('does not poll owner-only database health from non-owner sessions', async () => {
     auth.role='manager';
     const fetcher=vi.fn(); vi.stubGlobal('fetch',fetcher);

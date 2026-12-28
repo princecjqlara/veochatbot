@@ -8,6 +8,21 @@ import { GET } from './route';
 const request = () => new NextRequest('https://veo.test/api/workspace/storage-health');
 beforeEach(() => { vi.clearAllMocks(); });
 afterEach(() => { vi.unstubAllEnvs(); });
+it('reports active Database 3 pressure without replacing scheduled metrics',async()=>{
+    for (const key of ['VEO_SHARD_02_READS','VEO_SHARD_03_READS','VEO_CUSTOMER_SHARDS_ENABLED']) vi.stubEnv(key,'true');
+    vi.stubEnv('VEO_LOCAL_BACKEND','false');
+    vi.stubEnv('VEO_SHARD_03_SECRET_KEY','fixture');
+    m.session.mockResolvedValue({user:{id:'owner',role:'owner'}});
+    const growth={owner_fresh:true,pause_imports:true};
+    m.rpc.mockResolvedValueOnce({data:{growth}});
+    m.standby.mockResolvedValueOnce({database_bytes:98000000,disk_available_bytes:500000000,disk_size_bytes:2000000000});
+    expect(await (await GET(request())).json()).toMatchObject({growth,contact_shards:true,third_active:true,
+        history_sample:null,standby_sample:{database_bytes:98000000,disk_pressure:true}});
+    expect(m.owner).not.toHaveBeenCalled();
+    m.rpc.mockResolvedValueOnce({data:{growth}});
+    m.standby.mockRejectedValueOnce(Error('offline'));
+    expect(await (await GET(request())).json()).toMatchObject({third_active:true,standby_sample:null});
+});
 it('fills display gaps only after owner authorization and never overrides the import pause',async()=>{
     vi.stubEnv('VEO_SHARD_02_READS','true');
     vi.stubEnv('VEO_LOCAL_BACKEND','false');

@@ -72,7 +72,7 @@ export default function VeoStudioSettings() {
             }
             const data = await res.json();
             if (!res.ok) {
-                if (res.status === 409) {
+                if (res.status === 409 && typeof data.error === 'string' && data.error.startsWith('Settings changed.')) {
                     clearKey();
                     setConnection(null);
                     setError('The saved connection changed. Reload before trying again.');
