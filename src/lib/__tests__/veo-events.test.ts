@@ -62,7 +62,7 @@ describe('durable launch-period webhook processing', () => {
     });
     it('acknowledges signed app-level notifications without database work or redelivery loops', async () => {
         vi.stubEnv('FACEBOOK_APP_SECRET', 'test-secret');
-        for (const object of ['ad_account', 'permissions']) {
+        for (const object of ['ad_account', 'permissions', 'user', 'managed_meta_account']) {
             const response = await receiveWorkspaceEvents(inbound({ object, entry: [] }));
             expect(response.status).toBe(200);expect(await response.json()).toMatchObject({ received: true, ignored: object });
         }

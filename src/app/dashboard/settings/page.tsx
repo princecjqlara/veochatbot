@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { Page } from '@/types';
 import { User, Shield, Link as LinkIcon, CheckCircle, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
+import VeoStudioSettings from '@/components/VeoStudioSettings';
 
 export default function SettingsPage() {
     const { data: session } = useSession();
@@ -142,6 +143,8 @@ export default function SettingsPage() {
                     </div>
                 </div>
             </div>
+
+            {session?.user.role === 'owner' && <VeoStudioSettings />}
 
             <div className="wireframe-card mb-6">
                 <div className="border-b-2 border-black pb-4 mb-4">

@@ -1,27 +1,49 @@
 import { createHmac, hkdfSync, randomBytes, createCipheriv, createDecipheriv } from 'node:crypto';
 import { gzipSync, gunzipSync } from 'node:zlib';
-import { SHARD_OWNER, SHARD_PROJECT } from './veo-shard-history.mjs';
+import { SHARD_OWNER, SHARD_PROJECT, THIRD_HISTORY_OWNER, thirdHistoryProject } from './veo-shard-history.mjs';
 
 function check(condition, status = 503) {
     if (!condition) throw Object.assign(new Error('Customer profile unavailable'), {status});
 }
 
+function knownOwner(owner) {
+    return owner === SHARD_OWNER || owner === THIRD_HISTORY_OWNER;
+}
+
+// Destination and credential must agree with the Core-assigned owner.
+// Database 3 stays inactive until the same explicit switch as history reads.
+export function customerDestination(owner, env = process.env) {
+    const third = owner === THIRD_HISTORY_OWNER;
+    check(third ? env.VEO_SHARD_03_READS === 'true' : owner === SHARD_OWNER);
+    const project = third ? thirdHistoryProject(env) : SHARD_PROJECT;
+    const url = 'https://' + project + '.supabase.co';
+    const get = name => env[(third ? 'VEO_SHARD_03_' : 'VEO_SHARD_02_') + name];
+    const secret = get('SECRET_KEY');
+    check(get('PROJECT_REF') === project && get('SUPABASE_URL') === url && secret);
+    if (third) check(secret !== env.VEO_SHARD_02_SECRET_KEY);
+    if (!secret) throw new Error('Missing destination credential');
+    return {url,secret};
+}
+
 // Never expose raw customer identifiers or the Core revision to the destination.
 // Bind the ciphertext to one customer, virtual bucket, generation and revision.
 export function customerCodec(route, env = process.env) {
-    check(route.owner === SHARD_OWNER && Number.isInteger(route.slot) && route.slot >= 0 && route.slot < 1024);
+    check(knownOwner(route.owner) && Number.isInteger(route.slot) && route.slot >= 0 && route.slot < 1024);
     return sealedRecord(route,env,'veo-customer-v1/');
 }
 
 export function inboxCodec(route,env = process.env) {
-    check(route.owner === SHARD_OWNER && route.key && route.tenant && route.page && route.peer && route.seq && route.digest);
+    check(knownOwner(route.owner) && route.key && route.tenant && route.page && route.peer && route.seq && route.digest);
     return sealedRecord({...route,customer:route.key,slot:route.peer,generation:route.seq,version:route.digest},env,'veo-inbox-v1/');
 }
 
 function sealedRecord(route,env,domain) {
-    const key = Buffer.from(env.VEO_SHARD_02_DATA_KEY || '', 'base64url');
-    check(key.length === 32 && key.toString('base64url') === env.VEO_SHARD_02_DATA_KEY);
-    const derive = purpose => hkdfSync('sha256',key,SHARD_OWNER,domain+purpose,32);
+    const third = route.owner === THIRD_HISTORY_OWNER;
+    const encoded = third ? env.VEO_SHARD_03_DATA_KEY : env.VEO_SHARD_02_DATA_KEY;
+    if (third) check(encoded !== env.VEO_SHARD_02_DATA_KEY);
+    const key = Buffer.from(encoded || '', 'base64url');
+    check(key.length === 32 && key.toString('base64url') === encoded);
+    const derive = purpose => hkdfSync('sha256',key,route.owner,domain+purpose,32);
     const mac = fields => createHmac('sha256',derive('lookup')).update(JSON.stringify(fields)).digest('hex');
     const handle = mac([route.owner,route.tenant,route.page,route.customer]);
     const stamp = mac([handle,route.slot,route.generation,route.version]);
@@ -47,13 +69,11 @@ function sealedRecord(route,env,domain) {
 }
 
 export async function customerStore(args, signal, env = process.env) {
-    const url = 'https://' + SHARD_PROJECT + '.supabase.co';
-    check(env.VEO_SHARD_02_PROJECT_REF === SHARD_PROJECT && env.VEO_SHARD_02_SUPABASE_URL === url
-        && env.VEO_SHARD_02_SECRET_KEY && args.p_owner === SHARD_OWNER);
+    const {url,secret} = customerDestination(args.p_owner,env);
     const res = await fetch(url + '/rest/v1/rpc/veo_customer_projection',{
         method:'POST', cache:'no-store', redirect:'error',
         signal:AbortSignal.any([signal,AbortSignal.timeout(5000)]),
-        headers:{apikey:env.VEO_SHARD_02_SECRET_KEY,'Content-Type':'application/json'},
+        headers:{apikey:secret,'Content-Type':'application/json'},
         body:JSON.stringify(args)
     });
     check(res.ok);
@@ -91,7 +111,7 @@ export async function customerFinancials(db, scope, contact, workers, signal, st
         signal.throwIfAborted();
         check(!error && data, error?.code === '42501' ? 403 : 503);
         check(data.customer === contact.id && data.page === contact.page_id && data.tenant === scope.tenant_id,403);
-        check(data.owner === null || data.owner === SHARD_OWNER);
+        check(data.owner === null || knownOwner(data.owner));
         check(Array.isArray(data.workers) && workers.length === data.workers.length
             && workers.every(id => data.workers.includes(id)),403);
         return data;

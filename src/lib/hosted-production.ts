@@ -24,7 +24,7 @@ export function mediaMatch(actual:number[],expected:number[]){
     return actual.length===expected.length && actual.slice().sort((a,b)=>a-b).every((v,i)=>v===expected[i]);
 }
 export async function advanceHosted(db:VideoDb,p:Project):Promise<'send'|void>{
-    const s=p.state,run=jobs(db,p.id);
+    const s=p.state,run=jobs(db,p.id,p.page_id,p.tenant_id||undefined);
     const save=async(patch:Partial<Project>)=>{await updateProject(db,p,patch);};
     const wait=(issue:string|null,delay=45)=>save({issue,run_after:new Date(Date.now()+delay*1000).toISOString()});
     if(!videoStage(stageFor(p.phase))||s.held)return wait('This production step is paused.',300);

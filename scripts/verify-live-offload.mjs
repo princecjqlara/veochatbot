@@ -25,7 +25,8 @@ try {
     const batches=(await core.query(`SELECT b.batch,b.rows_verified n,b.backup_hash,b.page_id,b.owner_id,t.owner_id actor
         FROM veo_routing.calendar_batches b JOIN public.veo_tenants t ON t.id=b.tenant_id
         WHERE b.published_at>=timestamptz '2026-12-27 00:00:00+00' ORDER BY b.number`)).rows;
-    assert(batches.length&&batches.every(b=>b.owner_id===SHARD_OWNER));
+    assert(batches.length&&batches.every(b=>b.owner_id===SHARD_OWNER||b.owner_id===THIRD_HISTORY_OWNER));
+    if(batches.some(b=>b.owner_id===THIRD_HISTORY_OWNER))assert(process.env.VEO_SHARD_03_READS==='true');
     const [secondary,standby]=await Promise.all([
         second.query('SELECT batch,sum(cardinality(items))::int n FROM veo_messages.history_blocks WHERE batch=ANY($1::uuid[]) GROUP BY batch',[batches.map(b=>b.batch)]),
         third.query('SELECT batch,count(*)::int n FROM veo_messages.history GROUP BY batch')
@@ -44,16 +45,19 @@ try {
         assert.equal(rows.length,b.n);
         out.verified+=rows.length;
         const sample=rows[0],key=JSON.parse(sample.line).event_key;
-        assert(sample.pointer.batch===b.batch&&sample.pointer.page===b.page_id);
-        if(seen.has(b.page_id))continue;
+        assert(rows.every(r=>r.pointer.batch===b.batch&&r.pointer.page===b.page_id));
+        const route={...sample.pointer,owner:b.owner_id}, pair=b.page_id+':'+b.owner_id;
+        if(seen.has(pair))continue;
         out.phase='readers';
         assert(await readShardedEvent(access,b.actor,b.page_id,key,AbortSignal.timeout(15000))===sample.line);
-        const [message]=await readHistoryBatch([{...sample.pointer,key,seq:'history:'+key}],AbortSignal.timeout(15000));
+        const [message]=await readHistoryBatch([{...route,key,seq:'history:'+key}],AbortSignal.timeout(15000));
         assert(message.event.p_key===key);
-        const ptr={...sample.pointer,owner:THIRD_HISTORY_OWNER},codec=historyCodec(process.env,ptr.owner);
-        const {sealed}=await one(third,"SELECT sealed FROM veo_messages.history WHERE batch=$1 AND lookup=decode($2,'hex')",[ptr.batch,codec.lookup(ptr,key)]);
+        const backupIsThird=b.owner_id===SHARD_OWNER;
+        const ptr={...route,owner:backupIsThird?THIRD_HISTORY_OWNER:SHARD_OWNER},codec=historyCodec(process.env,ptr.owner);
+        const table=backupIsThird?'veo_messages.history':'veo_messages.history_all';
+        const {sealed}=await one(backupIsThird?third:second,`SELECT sealed FROM ${table} WHERE batch=$1 AND lookup=decode($2,'hex')`,[ptr.batch,codec.lookup(ptr,key)]);
         assert(codec.open(ptr,key,sealed.toString('hex'))===sample.line);
-        seen.add(b.page_id);
+        seen.add(pair);
         out.readerChecks++;
     }
     out.phase='controls';

@@ -7,7 +7,24 @@ import { getVeoFacebookClientId } from './facebook-app-config';
 import { checkedPageResult, decryptPageGrant, encryptPageGrant, PageSetupError, PAGE_AUTH_COOKIE, pageSetupResponse, readPageGrantCookie, requirePageOwner, setPageGrantCookie } from './veo-page-connections';
 
 export const FACEBOOK_PAGE_GRAPH = 'https://graph.facebook.com/v21.0';
-export const pageCallbackUrl = (request: NextRequest) => new URL('/api/auth/callback/facebook', request.nextUrl.origin).toString();
+function pageAuthorizationOrigin(request: NextRequest) {
+    const configured = process.env.NEXTAUTH_URL || process.env.PUBLIC_APP_URL;
+    if (process.env.VERCEL_ENV !== 'production' || !configured) return request.nextUrl.origin;
+    let url: URL;
+    try { url = new URL(configured); }
+    catch { throw new PageSetupError('Check the workspace URL before authorizing Facebook.', 503, 'SETUP_UNAVAILABLE'); }
+    if (url.protocol !== 'https:' || url.username || url.password)
+        throw new PageSetupError('Check the workspace URL before authorizing Facebook.', 503, 'SETUP_UNAVAILABLE');
+    return url.origin;
+}
+export const pageCallbackUrl = (request: NextRequest) => new URL('/api/auth/callback/facebook', pageAuthorizationOrigin(request)).toString();
+function requireFacebookOrigin(request: NextRequest) {
+    const origin = pageAuthorizationOrigin(request);
+    // The Owner session and one-use state cookie are bound to the initiating host.
+    // Redirecting an alias to the registered callback would lose both cookies.
+    if (origin !== request.nextUrl.origin)
+        throw new PageSetupError(`Open ${origin} and start Facebook authorization there.`, 409, 'FACEBOOK_ORIGIN_MISMATCH');
+}
 export const pageAuthorizationConfigured = () => { try { getVeoFacebookClientId(); return !!(process.env.FACEBOOK_CLIENT_SECRET && process.env.NEXTAUTH_SECRET); } catch { return false; } };
 
 /** Return safe errors only; Graph responses can contain private credentials. */
@@ -49,6 +66,7 @@ export async function readFacebookPageGrant(request: NextRequest, actor: string,
 }
 export async function beginFacebookPageAuthorization(request: NextRequest, purpose: 'pages' | 'ads' = 'pages') {
     const scope = await requirePageOwner(request, true);
+    requireFacebookOrigin(request);
     if (!pageAuthorizationConfigured()) throw new PageSetupError('Facebook Page setup is not configured on this server.', 503, 'SETUP_UNAVAILABLE');
     const id = randomUUID(), state = (purpose === 'ads' ? 'ads.' : '') + randomBytes(32).toString('base64url');
     checkedPageResult(await getSupabaseAdmin().from('veo_page_authorizations').upsert({ id, actor_id: scope.user_id, tenant_id: scope.tenant_id,
@@ -64,14 +82,17 @@ export async function beginFacebookPageAuthorization(request: NextRequest, purpo
 export async function finishFacebookPageAuthorization(request: NextRequest) {
     const destination = new URL('/dashboard/connect', request.nextUrl.origin);
     let savedAdsGrant: { actor: string; id: string } | null = null;
+    let stateClaimed = false;
     try {
         const scope = await requirePageOwner(request), id = readPageGrantCookie(request, scope.user_id);
+        requireFacebookOrigin(request);
         const state = request.nextUrl.searchParams.get('state') || '', code = request.nextUrl.searchParams.get('code') || '';
         if (state.startsWith('ads.')) { destination.pathname = '/dashboard/workspace'; destination.searchParams.set('view', 'budget'); }
         if (!id || state.length < 32 || state.length > 200) throw new PageSetupError('Start Facebook authorization again.', 400, 'INVALID_STATE');
         const db = getSupabaseAdmin();
         const claimed = checkedPageResult(await db.rpc('veo_claim_page_authorization', { p_actor: scope.user_id, p_id: id, p_state_hash: createHash('sha256').update(state).digest('hex') }));
         if (claimed !== true) throw new PageSetupError('Start Facebook authorization again.', 400, 'INVALID_STATE');
+        stateClaimed = true;
         if (request.nextUrl.searchParams.has('error')) throw new PageSetupError('Facebook authorization was cancelled.', 400, 'AUTHORIZATION_CANCELLED');
         if (!code || code.length > 4096) throw new PageSetupError('Facebook did not supply an authorization code.', 400, 'INVALID_STATE');
         const clientId = getVeoFacebookClientId();
@@ -103,7 +124,8 @@ export async function finishFacebookPageAuthorization(request: NextRequest) {
         destination.searchParams.set('connection_error', error instanceof PageSetupError ? error.code : 'SETUP_UNAVAILABLE');
         const response = NextResponse.redirect(destination);
         if (savedAdsGrant) setPageGrantCookie(response, request, savedAdsGrant.actor, savedAdsGrant.id, 3600);
-        else response.cookies.set(PAGE_AUTH_COOKIE, '', { httpOnly: true, secure: request.nextUrl.protocol === 'https:', sameSite: 'lax', path: '/api', maxAge: 0 });
+        // A stale tab, a replay or a direct visit must not clear a newer authorization.
+        else if (stateClaimed) response.cookies.set(PAGE_AUTH_COOKIE, '', { httpOnly: true, secure: request.nextUrl.protocol === 'https:', sameSite: 'lax', path: '/api', maxAge: 0 });
         response.headers.set('Cache-Control', 'no-store'); response.headers.set('Referrer-Policy', 'no-referrer');
         return response;
     }

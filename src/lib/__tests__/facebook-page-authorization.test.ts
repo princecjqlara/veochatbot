@@ -6,17 +6,47 @@ vi.mock('@/lib/veo-page-connections', async () => ({ ...await vi.importActual<an
 vi.mock('@/lib/supabase', () => ({ getSupabaseAdmin: () => ({ rpc: m.rpc, from: () => {
     const q: any = { upsert: m.upsert, update: (values: any) => { m.update(values); return q; }, eq: () => q, select: () => q, maybeSingle: async () => ({ data: m.saved }) }; return q;
 } }) }));
-import { beginFacebookPageAuthorization, finishFacebookPageAuthorization, readFacebookPageGrant, verifyPageTokenApp, recoverFacebookAdsAuthorization } from '../facebook-page-authorization';
+import { beginFacebookPageAuthorization, finishFacebookPageAuthorization, readFacebookPageGrant, verifyPageTokenApp, recoverFacebookAdsAuthorization, pageCallbackUrl } from '../facebook-page-authorization';
 import { decryptPageGrant, encryptPageGrant, PAGE_AUTH_COOKIE, pageGrantCookie } from '../veo-page-connections';
 const grantId = '00000000-0000-4000-8000-000000000099';
 function callback(query = 'state=' + 's'.repeat(43) + '&code=private-auth-code', cookie = pageGrantCookie(grantId, 'owner')) {
     return new NextRequest('https://veo.test/api/auth/callback/facebook?' + query, { headers: { Cookie: PAGE_AUTH_COOKIE + '=' + cookie } });
 }
 beforeEach(() => {
+    vi.stubEnv('VERCEL_ENV','development');
     vi.clearAllMocks(); vi.stubEnv('NEXTAUTH_SECRET', 'private-test-secret'); vi.stubEnv('FACEBOOK_CLIENT_ID', '1303511521581652'); vi.stubEnv('FACEBOOK_CLIENT_SECRET', 'private-app-secret');
     m.owner.mockResolvedValue({ user_id: 'owner', tenant_id: 'tenant', role: 'owner', launch_at: '2026-11-01' }); m.rpc.mockResolvedValue({ data: true }); m.upsert.mockResolvedValue({ data: {} }); m.saved = { id: grantId };
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+it('prevents production aliases from replacing an Owner grant or requesting a different redirect URI', async () => {
+    vi.stubEnv('VERCEL_ENV', 'production');
+    vi.stubEnv('NEXTAUTH_URL', 'https://workspace.example/');
+    const alias = new NextRequest('https://alias.example/api/facebook/authorize', { method:'POST', headers:{ origin:'https://alias.example' } });
+    expect(pageCallbackUrl(alias)).toBe('https://workspace.example/api/auth/callback/facebook');
+    await expect(beginFacebookPageAuthorization(alias)).rejects.toMatchObject({ code:'FACEBOOK_ORIGIN_MISMATCH' });
+    await expect(beginFacebookPageAuthorization(alias, 'ads')).rejects.toMatchObject({ code:'FACEBOOK_ORIGIN_MISMATCH' });
+    expect(m.upsert).not.toHaveBeenCalled();
+    const response = await finishFacebookPageAuthorization(callback());
+    expect(response.headers.get('location')).toContain('FACEBOOK_ORIGIN_MISMATCH');
+    expect(response.headers.get('set-cookie')).toBeNull();
+    expect(m.rpc).not.toHaveBeenCalled();
+});
+it('exchanges the Facebook code with exactly the canonical redirect URI used at consent', async () => {
+    vi.stubEnv('VERCEL_ENV', 'production');
+    vi.stubEnv('NEXTAUTH_URL', 'https://veo.test/');
+    const start = await beginFacebookPageAuthorization(new NextRequest('https://veo.test/api/facebook/authorize', {method:'POST',headers:{origin:'https://veo.test'}}));
+    const consent = new URL((await start.json()).authorizationUrl);
+    const redirect = consent.searchParams.get('redirect_uri');
+    expect(redirect).toBe('https://veo.test/api/auth/callback/facebook');
+    const exchange = vi.fn(async (_url: string, options: {body:URLSearchParams}) => {
+        expect(options.body.get('redirect_uri')).toBe(redirect);
+        return Response.json({access_token:'private-user-token'});
+    });
+    vi.stubGlobal('fetch', exchange);
+    const response = await finishFacebookPageAuthorization(callback());
+    expect(exchange).toHaveBeenCalledOnce();
+    expect(response.headers.get('location')).toBe('https://veo.test/dashboard/connect?authorized=1');
+});
 it('starts a separate Page grant using hashed state and the existing callback URL', async () => {
     const response = await beginFacebookPageAuthorization(new NextRequest('https://veo.test/api/facebook/authorize', { method: 'POST', headers: { Origin: 'https://veo.test' } }));
     const url = new URL((await response.json()).authorizationUrl), state = url.searchParams.get('state')!;
@@ -63,11 +93,13 @@ it('exchanges the code only after claiming state, encrypts the grant and keeps V
 it('rejects expired or replayed state and actor-mismatched cookies before token exchange', async () => {
     const fetcher = vi.fn(); vi.stubGlobal('fetch', fetcher); m.rpc.mockResolvedValue({ data: false });
     const response = await finishFacebookPageAuthorization(callback()); expect(response.headers.get('location')).toContain('INVALID_STATE'); expect(fetcher).not.toHaveBeenCalled();
+    expect(response.headers.get('set-cookie')).toBeNull();
     m.rpc.mockClear(); await finishFacebookPageAuthorization(callback(undefined, pageGrantCookie(grantId, 'another-owner'))); expect(m.rpc).not.toHaveBeenCalled();
 });
 it('handles cancelled authorization without replacing saved credentials', async () => {
     const fetcher = vi.fn(); vi.stubGlobal('fetch', fetcher);
     const response = await finishFacebookPageAuthorization(callback('state=' + 's'.repeat(43) + '&error=access_denied'));
+    expect(response.headers.get('set-cookie')).toContain('Max-Age=0');
     expect(response.headers.get('location')).toContain('AUTHORIZATION_CANCELLED'); expect(m.update).not.toHaveBeenCalled(); expect(fetcher).not.toHaveBeenCalled();
 });
 it('rejects tokens issued for another app and expired tokens', async () => {

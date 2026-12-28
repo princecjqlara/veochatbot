@@ -1,6 +1,6 @@
 import { conversationQueue, type QueueOperations } from './veo-conversation-router';
-import { SHARD_OWNER, SHARD_PROJECT } from './veo-shard-history.mjs';
-import { inboxCodec } from './veo-customer-shards.mjs';
+import { SHARD_OWNER, THIRD_HISTORY_OWNER } from './veo-shard-history.mjs';
+import { customerDestination, inboxCodec } from './veo-customer-shards.mjs';
 import type { WorkspaceEvent } from './veo-events';
 import type { getSupabaseAdmin } from './supabase';
 
@@ -9,6 +9,8 @@ export function conversationWritesEnabled() {
 }
 
 export function hostedConversationQueue(db: Pick<ReturnType<typeof getSupabaseAdmin>, 'rpc'>, signal: AbortSignal) {
+    const owners: string[] = [SHARD_OWNER];
+    if (process.env.VEO_SHARD_03_READS === 'true') owners.push(THIRD_HISTORY_OWNER);
     async function call<T>(op: string, args: unknown): Promise<T> {
         signal.throwIfAborted();
         const { data, error } = await db.rpc('veo_conversation_queue',{p_op:op,p_args:args});
@@ -16,7 +18,7 @@ export function hostedConversationQueue(db: Pick<ReturnType<typeof getSupabaseAd
         return data as T;
     }
     const ops: QueueOperations = {
-        supports: owner => owner === SHARD_OWNER,
+        supports: owner => owners.includes(owner),
         reserve: events => call('reserve',events),
         publish: receipts => call('publish',receipts),
         pending: (owner,after) => call('pending',{owner,after}),
@@ -26,18 +28,20 @@ export function hostedConversationQueue(db: Pick<ReturnType<typeof getSupabaseAd
         resolve: (owner,input) => resolveSealed(owner,input,signal)
     };
     const queue = conversationQueue(ops);
-    return {...queue,async recoverDue(){
-        const {data,error}=await db.rpc('veo_recoverable_routes',{p_owner:SHARD_OWNER});
-        if(error || !Array.isArray(data)) throw new Error('Recovery queue unavailable');
-        return queue.reconcile(SHARD_OWNER,'0',data);
+    return {...queue,owners,async recoverDue(){
+        const results = await Promise.all(owners.map(async owner => {
+            const {data,error}=await db.rpc('veo_recoverable_routes',{p_owner:owner});
+            if(error || !Array.isArray(data)) throw new Error('Recovery queue unavailable');
+            return queue.reconcile(owner,'0',data);
+        }));
+        return results.reduce((sum,r)=>({recovered:sum.recovered+r.recovered,unresolved:sum.unresolved+r.unresolved}),
+            {recovered:0,unresolved:0});
     }};
 }
 
 export async function resolveSealed(owner: string, input: Parameters<QueueOperations["resolve"]>[1], signal: AbortSignal) {
-    const url = 'https://' + SHARD_PROJECT + '.supabase.co';
-    const secret = process.env.VEO_SHARD_02_SECRET_KEY;
-    if (!secret || owner !== SHARD_OWNER || process.env.VEO_SHARD_02_PROJECT_REF !== SHARD_PROJECT ||
-        process.env.VEO_SHARD_02_SUPABASE_URL !== url) throw new Error('Invalid message destination');
+    if (!input.length || input.length>50 || input.some(route=>route.owner!==owner)) throw new Error('Invalid message destination');
+    const {url,secret} = customerDestination(owner);
     const codecs = input.map(r => inboxCodec(r));
     const batch = input.map((r,i) => ({
         id:codecs[i].handle,body:r.event ? codecs[i].seal(JSON.stringify(r.event)) : undefined

@@ -22,18 +22,17 @@ async function load(routes: Route[], original: unknown, recheck: Check, request?
         const timeout = AbortSignal.timeout(25000);
         const signal = request ? AbortSignal.any([timeout,request]) : timeout;
         const before = JSON.stringify(original);
-        // Separate the two ciphertext formats before batching. A report can span both.
-        // Only sealed history batches may use Database 3. Never drop an unknown owner.
+        // A report can span two owners and two ciphertext formats.
         requireValid(routes.every(r=>r.owner===SHARD_OWNER ||
-            (r.owner===THIRD_HISTORY_OWNER && !!r.batch && process.env.VEO_SHARD_03_READS==='true')));
-        const groups=[routes.filter(r=>!r.batch),routes.filter(r=>r.batch && r.owner===SHARD_OWNER),
-            routes.filter(r=>r.owner===THIRD_HISTORY_OWNER)];
+            (r.owner===THIRD_HISTORY_OWNER && process.env.VEO_SHARD_03_READS==='true')));
+        const groups=[SHARD_OWNER,THIRD_HISTORY_OWNER].flatMap(owner=>[
+            routes.filter(r=>!r.batch && r.owner===owner),routes.filter(r=>r.batch && r.owner===owner)]);
         for (const group of groups) for (let i=0; i<group.length; i+=25) {
             const slice = group.slice(i,i+25);
             // The reader constructs a strict allowlist. Even an unexpected
             // field on a pointer cannot turn this operation into a write.
             const pointers = slice.map(({seq,key,peer,page,tenant,digest,owner})=>({seq,key,peer,page,tenant,digest,owner}));
-            const rows = slice[0].batch ? await readHistoryBatch(slice,signal) : await resolveSealed(SHARD_OWNER,pointers,signal);
+            const rows = slice[0].batch ? await readHistoryBatch(slice,signal) : await resolveSealed(slice[0].owner,pointers,signal);
             requireValid(rows.length===slice.length);
             for (const [index,{seq,event}] of rows.entries()) {
                 const route = slice[index];

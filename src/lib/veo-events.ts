@@ -7,7 +7,6 @@ import { veoEventReplay, replayFailureStages } from './veo-event-context';
 import { runBackgroundJob } from './background-run';
 import { requestDeadline } from './request-deadline';
 import { conversationWritesEnabled, hostedConversationQueue } from './veo-conversation-transport';
-import { SHARD_OWNER } from './veo-shard-history.mjs';
 
 const INGEST_BATCH_SIZE = 50;
 let nextIngestErrorLogAt = 0;
@@ -32,7 +31,7 @@ export async function receiveWorkspaceEvents(request: Request, afterPersist?: ()
     catch { return NextResponse.json({ error: 'Invalid webhook payload' }, { status: 400 }); }
     // These app-level subscriptions share the callback, but have no workspace
     // message handler. A 503 would make Meta repeatedly redeliver ignored data.
-    if (['ad_account', 'permissions'].includes(payload?.object)) return NextResponse.json({ received: true, ignored: payload.object });
+    if (['ad_account', 'permissions', 'user', 'managed_meta_account'].includes(payload?.object)) return NextResponse.json({ received: true, ignored: payload.object });
     if (payload?.object !== 'page' || !Array.isArray(payload.entry) || payload.entry.some((entry: any) => !entry || typeof entry.id !== 'string')) {
         return NextResponse.json({ error: 'Invalid page event' }, { status: 400 });
     }
@@ -96,7 +95,7 @@ async function drainWorkspaceEvents(handler: (request: NextRequest) => Promise<R
     let processed = 0;
     const maxEvents = Math.min(2000, Math.max(1, Math.floor(options.maxEvents || 200)));
     const routed = conversationWritesEnabled() ? hostedConversationQueue(db,AbortSignal.timeout(Math.max(1,deadline-Date.now()))) : null;
-    let ownerAvailable = !!routed;
+    const availableOwners = new Set(routed?.owners);
     // Drain successive small leases while there is time. A single 20-event
     // lease per minute fell behind real Page traffic. The DB leases only the
     // oldest outstanding event per conversation, including across cron runs.
@@ -109,19 +108,21 @@ async function drainWorkspaceEvents(handler: (request: NextRequest) => Promise<R
             if (health.data.optional_work_paused !== false) concurrency = 1;
         }
         let ownerProgress = 0;
-        if (routed && ownerAvailable && Date.now() < deadline) {
+        for (const owner of availableOwners) {
+            if (!routed || processed >= maxEvents || Date.now() >= deadline) break;
             try {
-                const result = await routed.drain(SHARD_OWNER,async event => {
+                const result = await routed.drain(owner,async event => {
                     if (Date.now() >= deadline) throw new Error('Worker deadline reached');
                     const response = await replayPayload(handler,origin,event.p_payload);
                     if (!response.ok) throw new Error('Retry routed event');
                 },Math.min(concurrency,maxEvents-processed));
-                ownerProgress = result.processed + result.deferred;
-                processed += ownerProgress;
-                ownerAvailable = result.processed > 0 && !result.deferred;
+                const count = result.processed + result.deferred;
+                ownerProgress += count;
+                processed += count;
+                if (!result.processed || result.deferred) availableOwners.delete(owner);
             } catch {
                 // Keep Core progressing. The owner lease will expire independently.
-                ownerAvailable = false;
+                availableOwners.delete(owner);
                 console.warn('[WEBHOOK_DRAIN] Remote conversation work deferred');
             }
         }
@@ -129,7 +130,7 @@ async function drainWorkspaceEvents(handler: (request: NextRequest) => Promise<R
         const claimed = await db.rpc('veo_claim_events', { p_limit: Math.min(concurrency === 1 ? 4 : 20, maxEvents - processed) });
         if (claimed.error) throw new Error('Event queue unavailable');
         if (!claimed.data?.length) {
-            if (ownerProgress && ownerAvailable) continue;
+            if (ownerProgress && availableOwners.size) continue;
             break;
         }
         const lanes = new Map<string, any[]>();

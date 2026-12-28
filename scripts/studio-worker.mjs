@@ -19,6 +19,12 @@ const production = !!process.env.VEO_PRODUCTION_PAGE_IDS?.trim();
 const localProduction = production && (process.env.VEO_VIDEO_PROVIDER || 'studio') === 'studio';
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 if (!production && !process.env.VEO_STUDIO_PAGE_IDS?.trim()) {
+    if (!process.argv.includes('--run') && process.env.VEO_VIDEO_PROVIDER==='hosted_studio') {
+        const {hostedHealth}=require('../'+output+'/hosted-studio.cjs');
+        const status=await hostedHealth([]);
+        console.log('Saved Studio connection',status.version,'Video ready:',status.videoReady,'No enrolled Pages.');
+        process.exit(0);
+    }
     throw Error('Set VEO_PRODUCTION_PAGE_IDS for video orders or VEO_STUDIO_PAGE_IDS for script-only Pages.');
 }
 if (production) {
@@ -28,7 +34,7 @@ if (production) {
 }
 if (production && process.env.VEO_VIDEO_PROVIDER==='hosted_studio') {
     const {hostedHealth}=require('../'+output+'/hosted-studio.cjs');
-    const status=await hostedHealth();
+    const status=await hostedHealth(process.env.VEO_PRODUCTION_PAGE_IDS.split(',').map(id=>id.trim()));
     console.log('Studio jobs API',status.version,'Video ready:',status.videoReady);
     if (!status.videoReady && process.env.VEO_VIDEO_STAGES?.includes('render'))throw Error('Studio video unavailable');
 } else if (production && !localProduction) {

@@ -13,6 +13,8 @@ import {join} from 'node:path';
 import {RESTORED_PROJECT} from './lib/veo-restored-baseline.mjs';
 import {groupHistory,remove,parity} from './lib/veo-calendar-handoff.mjs';
 import {livePick,liveLink,checkIdle,canRelieve,due,resumePick,recent} from './lib/veo-live-offload.mjs';
+import {contactPick,contactResumePick,contactLink,contactParity,contactOwners,groupByContactOwner,
+    captureContactRoutes,lockContactRoutes,checkContactRoutes} from './lib/veo-live-offload.mjs';
 import {historyCodec,fetchSealed,SHARD_OWNER,THIRD_HISTORY_OWNER,thirdHistoryProject} from '../src/lib/veo-shard-history.mjs';
 import {readStandbyCapacity,readOwnerCapacity} from '../src/lib/veo-owner-capacity.mjs';
 import {fitsOwner,placementTarget} from './lib/veo-history-capacity.mjs';
@@ -21,11 +23,15 @@ import {digest} from './lib/database-migration-safety.mjs';
 const [mode='preview',amount='250',rounds='1']=process.argv.slice(2);
 const size=Number(amount), limit=Number(rounds), live=mode==='apply'||mode==='auto';
 const env=process.env, owner=SHARD_OWNER, third=THIRD_HISTORY_OWNER;
+const contactPlacement=env.VEO_CONTACT_HISTORY_PLACEMENT==='true';
 thirdHistoryProject(env);
 const core=maintenanceClient(), db2=secondaryClient(), db3=new pg.Client({...candidateOptions(env),query_timeout:45000});
 const all=[core,db2,db3],codec=historyCodec(env),recovery=historyCodec(env,third);
 const one=async(c,q,p)=>(await c.query(q,p)).rows[0];
 const first=(q,p)=>one(core,q,p);
+async function assertIdle(){
+    for(const id of contactPlacement?contactOwners:[owner])assert((await first(checkIdle,[id])).ok);
+}
 const health=async()=>(await first('SELECT public.veo_storage_status() s')).s;
 const out={mode,phase:'opening',moved:0};
 for(const c of all)c.on('error',()=>{out.connectionLost=true;});
@@ -38,7 +44,7 @@ async function select(){
     // Serialize with the hourly object archiver, which acquires the same row
     // before it can stage records. Leave its token and cooldown untouched.
     assert.equal((await core.query('SELECT singleton FROM app_private.veo_event_archive_control WHERE singleton FOR UPDATE NOWAIT')).rowCount,1);
-    assert((await first(checkIdle,[owner])).ok);
+    await assertIdle();
     if(existsSync(journal)){
         assert(live);
         const hashes=JSON.parse(readFileSync(journal,'utf8'));
@@ -49,13 +55,13 @@ async function select(){
         else {
             assert.equal(n,0);
             const keys=records.map(x=>JSON.parse(x.line).event_key);
-            assert.equal((await core.query(resumePick,[keys.length,keys])).rowCount,keys.length);
+            assert.equal((await core.query(contactPlacement?contactResumePick:resumePick,[keys.length,keys])).rowCount,keys.length);
             return (await core.query('SELECT event_key,page_id,tenant,fb,cleared,line FROM pg_temp.picked ORDER BY event_key COLLATE "C"')).rows;
         }
     }
     let cursor='';
     for(let step=0;step<16;step++){
-        const picked=await core.query(livePick,[size,cursor]);
+        const picked=await core.query(contactPlacement?contactPick:livePick,[size,cursor]);
         if(picked.rowCount)return (await core.query('SELECT event_key,page_id,tenant,fb,cleared,line FROM pg_temp.picked ORDER BY event_key COLLATE "C"')).rows;
         const next=await first(`SELECT event_key FROM public.veo_event_inbox WHERE event_key>$1 AND status='done'
          AND last_error IS NULL AND lease_until IS NULL AND ${recent}
@@ -129,12 +135,16 @@ async function publish(groups,n){
     // Hold only short publication locks. No network copy or API call under these locks.
     await core.query(`LOCK TABLE public.conversation_export_jobs,veo_routing.pages,veo_routing.tickets,
         veo_routing.calendar_batches,app_private.veo_event_archives IN SHARE ROW EXCLUSIVE MODE NOWAIT`);
-    assert((await first(checkIdle,[owner])).ok);
+    await assertIdle();
+    if(contactPlacement){
+        await core.query(lockContactRoutes);
+        assert.equal((await first(checkContactRoutes,[contactOwners])).n,n);
+    }
     const nums=[],batches=[];
     for(const group of groups){
         const {pointer:p,fb}=group[0];
         const {number}=await first(`INSERT INTO veo_routing.calendar_batches(batch,owner_id,page_id,tenant_id,fb_page_id,backup_hash,rows_verified)
-          VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING number`,[p.batch,owner,p.page,p.tenant,fb,group.backup,group.length]);
+          VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING number`,[p.batch,p.owner,p.page,p.tenant,fb,group.backup,group.length]);
         nums.push(number);batches.push(p.batch);
     }
     await core.query(`LOCK TABLE public.pages,app_private.veo_event_archive_keys,
@@ -144,15 +154,16 @@ async function publish(groups,n){
     assert.equal((await core.query(`SELECT 1 FROM public.veo_event_inbox i
         JOIN pg_temp.picked s USING(event_key,page_id) FOR UPDATE OF i NOWAIT`)).rowCount,n);
     out.phase='link';
-    assert.equal((await core.query(liveLink,[batches])).rowCount,n);
+    assert.equal((await core.query(contactPlacement?contactLink:liveLink,[batches])).rowCount,n);
     out.phase='publish';
     await core.query("SET LOCAL statement_timeout='5s';SET LOCAL transaction_timeout='9s';LOCK TABLE public.veo_event_inbox,app_private.veo_calendar_messages_compact IN SHARE ROW EXCLUSIVE MODE NOWAIT");
     out.phase='remove';
     assert.equal((await core.query(remove,[nums])).rowCount,n);
     out.phase='parity';
-    assert.equal((await first(parity,[nums])).n,n);
+    assert.equal((await first(contactPlacement?contactParity:parity,[nums])).n,n);
     assert.equal((await first(`SELECT count(*)::int n FROM pg_temp.picked s WHERE veo_routing.calendar_replay(s.event_key)`)).n,n);
     out.phase='commit';
+    if(contactPlacement)assert(!out.connectionLost);
     await core.query(live?'COMMIT':'ROLLBACK');
     await Promise.all([db2.query('ROLLBACK'),db3.query('ROLLBACK')]);
     const confirmed=await first('SELECT coalesce(sum(rows_verified),0)::int n FROM veo_routing.calendar_batches WHERE batch=ANY($1::uuid[])',[batches]);
@@ -162,6 +173,7 @@ async function publish(groups,n){
 try {
     assert(['auto','apply','preview'].includes(mode)&&process.argv.length<=5&&Number.isInteger(size)&&size>0&&size<=4000&&Number.isInteger(limit)&&limit>=1&&limit<=60);
     assert(env.VEO_SHARD_02_READS==='true'&&env.VEO_CONVERSATION_ROUTING==='false');
+    if(contactPlacement)assert(env.VEO_SHARD_03_READS==='true');
     await core.connect();
     assert((await first("SELECT pg_try_advisory_lock(hashtext('veo-online-history')) ok")).ok);
     for(let i=0;i<(live?limit:1);i++){
@@ -188,7 +200,15 @@ try {
         const rows=await select();
         if(!rows.length){await core.query('ROLLBACK');out.phase='caught up';break;}
         out.phase='backup';out.batch=rows.length;
-        const groups=groupHistory(rows,codec);
+        let groups;
+        if(contactPlacement){
+            out.phase='contact placement';
+            await core.query(captureContactRoutes,[contactOwners]);
+            await core.query('ALTER TABLE pg_temp.history_routes ADD PRIMARY KEY(event_key);ANALYZE pg_temp.history_routes');
+            const placements=await core.query('SELECT event_key,owner_id FROM pg_temp.history_routes');
+            groups=groupByContactOwner(rows,placements.rows,codec,recovery);
+            out.phase='backup';
+        }else groups=groupHistory(rows,codec);
         for(const group of groups){
             const records=group.map(({pointer,line})=>({pointer,line}));
             const {hash,restored}=backupHistory(records);

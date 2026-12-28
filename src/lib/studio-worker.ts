@@ -87,7 +87,7 @@ export async function runStudioQueue(client?: Client, localProduction=false) {
         .order('updated_at').limit(5);
     if (result.error) throw new Error('Unable to load the Studio queue');
     for (const row of result.data || []) {
-        try { await processStudioRow(db, !localProduction && productionPages().includes(row.page_id) ? (process.env.VEO_VIDEO_PROVIDER==='hosted_studio'?hostedScripts(db):remoteStudio) : client!, row as ChatbotContactState); }
+        try { await processStudioRow(db, !localProduction && productionPages().includes(row.page_id) ? (process.env.VEO_VIDEO_PROVIDER==='hosted_studio'?hostedScripts(db,row.page_id):remoteStudio) : client!, row as ChatbotContactState); }
         catch { console.error('Studio request failed. Check Studio, the VEO database and Messenger delivery status.'); }
     }
 }

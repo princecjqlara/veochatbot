@@ -21,6 +21,7 @@ const statuses = {
 const callbackErrors: Record<string, string> = {
     AUTHORIZATION_CANCELLED: 'Facebook authorization was cancelled. Your saved connections are unchanged.',
     INVALID_STATE: 'That authorization expired or was already used. Start Facebook authorization again.',
+    FACEBOOK_ORIGIN_MISMATCH: 'Open your production workspace in the same browser and start Facebook authorization there.',
     OWNER_REQUIRED: 'Sign in as the workspace Owner to authorize Facebook Pages.',
     UNAUTHORIZED: 'Sign in to your workspace, then authorize Facebook again.',
     SETUP_UNAVAILABLE: 'Facebook authorization could not finish. Retry or use the Page access token option.',

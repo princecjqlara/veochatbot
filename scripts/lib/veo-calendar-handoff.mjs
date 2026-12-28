@@ -50,7 +50,7 @@ export const idle=`SELECT NOT EXISTS(SELECT FROM veo_routing.pages WHERE route_w
  AND EXISTS(SELECT FROM veo_routing.destinations WHERE id=$1 AND NOT accepting)
  AND NOT EXISTS(SELECT FROM cron.job WHERE active AND (${storageJob}) IS NOT TRUE) ok`;
 
-export function groupHistory(rows,codec){
+export function groupHistory(rows,codec,owner=SHARD_OWNER){
     const groups=new Map();
     for(const r of rows){
         const list=groups.get(r.page_id)||[];
@@ -59,11 +59,11 @@ export function groupHistory(rows,codec){
     }
     for(const [page,list] of groups){
         const tenant=list[0].tenant,fb=list[0].fb;
-        const hash=digest(JSON.stringify([SHARD_OWNER,tenant,page,fb,list.map(r=>digest(r.line))]));
+        const hash=digest(JSON.stringify([owner,tenant,page,fb,list.map(r=>digest(r.line))]));
         const batch=[hash.slice(0,8),hash.slice(8,12),'4'+hash.slice(13,16),'8'+hash.slice(17,20),hash.slice(20,32)].join('-');
         for(const r of list){
             assert(r.tenant===tenant && r.fb===fb && Buffer.byteLength(r.line)<250000);
-            r.pointer={page,tenant,batch,owner:SHARD_OWNER,digest:digest(r.line)};
+            r.pointer={page,tenant,batch,owner,digest:digest(r.line)};
             r.id=codec.lookup(r.pointer,r.event_key);
         }
     }
